@@ -5,14 +5,16 @@
  */
 
 import { readEnv } from '../../../../lib/env';
+import { withSessionWriteGuard } from '../../../../lib/http';
 import { handleInboxMark } from '../../../../lib/inbox-http';
 import { domainContext } from '../../../../lib/runtime';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-export async function POST(request: Request): Promise<Response> {
-  return handleInboxMark(domainContext(), request, {
-    controlPlaneHost: readEnv().controlPlaneHost,
-  });
-}
+export const POST = withSessionWriteGuard(
+  async (request: Request): Promise<Response> =>
+    handleInboxMark(domainContext(), request, {
+      controlPlaneHost: readEnv().controlPlaneHost,
+    }),
+);

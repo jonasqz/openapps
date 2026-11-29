@@ -28,6 +28,9 @@ import { MoveButton } from '../../MoveButton';
 export const dynamic = 'force-dynamic';
 
 export default async function PageDetail({ params }: { params: Promise<{ id: string }> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  const viewer = await viewerId();
   const { id } = await params;
   const loaded = await loadPage(id);
   if (loaded.kind === 'missing') notFound();
@@ -54,10 +57,9 @@ export default async function PageDetail({ params }: { params: Promise<{ id: str
       : [{ heading: page.title, excerpt: `${page.title}\n\n${page.contentMd}`.slice(0, 500) }];
 
   // Baum und Favorit sind Beiwerk: Scheitern sie, bleibt die Seite lesbar.
-  const viewer = await viewerId();
   const [treeResult, favoriteResult] = await Promise.allSettled([
     pageTree({}),
-    viewer === undefined ? Promise.resolve(false) : isFavorite(viewer, page.id),
+    isFavorite(viewer, page.id),
   ]);
   const tree: Tree | undefined = treeResult.status === 'fulfilled' ? treeResult.value : undefined;
   if (treeResult.status === 'rejected') console.error('[wiki] page tree:', treeResult.reason);

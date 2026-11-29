@@ -8,6 +8,8 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
+  AppToolError,
+  DomainError,
   PermissionDeniedError,
   type Actor,
   type DomainContext,
@@ -23,7 +25,13 @@ import {
   readAgentsMd,
 } from './prompts';
 import type { AppToolRef, MemoryRunScope, RefCache } from '@openapps/control-plane/domain';
-import { platformTools, runTool, type AnyToolDefinition } from './tools';
+import {
+  INTERNAL_ERROR_MESSAGE,
+  logInternalError,
+  platformTools,
+  runTool,
+  type AnyToolDefinition,
+} from './tools';
 import {
   createToolCatalog,
   jsonSchemaOf,
@@ -152,15 +160,25 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
           });
           return toContent({ ok: true, value });
         } catch (error) {
+          // Nur eine verweigerte Freigabe heisst so. Ein Fehler der App
+          // (`AppToolError`: falsche Argumente, nicht gefunden) traegt ihre
+          // Meldung, damit der Agent seinen Aufruf korrigieren kann, ebenso
+          // ein Fehler der Domaene. Alles andere kann Inneres tragen (Netz,
+          // Treiber) und bekommt eine allgemeine Meldung; das Detail geht
+          // ohne Secrets ins Log.
+          if (error instanceof PermissionDeniedError) {
+            return toContent({
+              ok: false,
+              error: { code: 'permission_denied', message: error.message },
+            });
+          }
+          if (error instanceof AppToolError || error instanceof DomainError) {
+            return toContent({ ok: false, error: { code: 'app_error', message: error.message } });
+          }
+          logInternalError(`app tool ${appTool.resourceId}`, options.correlationId, error);
           return toContent({
             ok: false,
-            error: {
-              // Nur eine verweigerte Freigabe heisst so. Ein Fehler der App
-              // (falsche Argumente, nicht gefunden) traegt ihre Meldung, damit
-              // der Agent seinen Aufruf korrigieren kann.
-              code: error instanceof PermissionDeniedError ? 'permission_denied' : 'app_error',
-              message: error instanceof Error ? error.message : String(error),
-            },
+            error: { code: 'app_error', message: INTERNAL_ERROR_MESSAGE },
           });
         }
       },

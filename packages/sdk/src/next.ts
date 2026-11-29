@@ -1,4 +1,5 @@
 import { headers } from 'next/headers';
+import { getUser, type GetUserOptions, type PlatformUser } from './gateway.js';
 import { readShell, type ReadShellOptions, type ShellAppInfo, type ShellData } from './shell.js';
 
 /**
@@ -45,3 +46,37 @@ export async function loadShell(
   const requestHeaders = await headers();
   return readShell(requestHeaders, app, options);
 }
+
+/**
+ * Die angemeldete Person der laufenden Anfrage, mit gepruefter
+ * Gateway-Signatur. Jede Seite und jeder Daten-Loader ruft sie **vor** der
+ * ersten Abfrage auf, ausserhalb des try/catch, der den Fehlerzustand
+ * setzt:
+ *
+ * ```tsx
+ * export default async function ItemsPage() {
+ *   await requireUser();
+ *   let items: Item[] = [];
+ *   try { items = await listItems(); } catch { failed = true; }
+ * }
+ * ```
+ *
+ * Warum jede Seite: Die Forward-Auth entscheidet am Gateway, aber ein
+ * Container im selben Netz erreicht die App auch ohne Gateway. Ohne diese
+ * Pruefung liefert ihm jede Seite ihre Daten aus. `loadShell` reicht dafuer
+ * nicht — es wirft absichtlich nie, weil die Leiste nur Anzeige ist.
+ *
+ * Kein anonymer Nutzer, kein Fallback: Ohne gueltige Signatur wirft die
+ * Funktion `UntrustedRequestError` (`status` 401), bei fehlender
+ * Konfiguration `SdkConfigurationError` (500). Next rendert dann die
+ * Fehlerseite der App ohne Daten; den Fehler nicht fangen.
+ *
+ * Wie `loadShell` steht `headers()` nicht in einem try/catch (siehe dort).
+ */
+export async function requireUser(options: GetUserOptions = {}): Promise<PlatformUser> {
+  const requestHeaders = await headers();
+  return getUser(requestHeaders, options);
+}
+
+export type { GetUserOptions, PlatformUser } from './gateway.js';
+export { SdkConfigurationError, UntrustedRequestError } from './errors.js';

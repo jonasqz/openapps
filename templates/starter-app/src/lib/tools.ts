@@ -1,6 +1,6 @@
 import { parseArgs, type ToolHandler } from '@openapps/sdk';
 import { z } from 'zod';
-import { createItem, ItemInput, listItems } from './items';
+import { createItem, ItemInput, ITEMS_QUERY_MAX, listItems } from './items';
 
 /**
  * Die Tools dieser App, wie sie in `app.json` unter `offeredTools` stehen.
@@ -9,7 +9,7 @@ import { createItem, ItemInput, listItems } from './items';
  *
  * Neue Tools: hier eintragen **und** in `app.json`, mit derselben Bezeichnung.
  */
-const ItemsListArgs = z.object({ q: z.string().max(200).optional() }).strict();
+const ItemsListArgs = z.object({ q: z.string().max(ITEMS_QUERY_MAX).optional() }).strict();
 
 export const toolHandlers: Readonly<Record<string, ToolHandler>> = {
   'items.list': async (args) => ({ items: await listItems(parseArgs(ItemsListArgs, args).q) }),

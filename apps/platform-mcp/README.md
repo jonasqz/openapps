@@ -19,9 +19,10 @@ and forwards the apps' tools — each only to callers that have a grant.
 | `whoami`              | who you are: identity, groups, apps you can open, grants with their source                    |
 | `search`              | search all apps you may search at once, hits grouped by app (ADR 0021)                        |
 | `search_tools`        | find tools you may execute here, platform and app tools, by text match (ADR 0024 addendum)    |
-| `describe_tool`       | full description and input schema of one tool you may execute, otherwise `not_found`          |
+| `describe_tool`       | full description and input schema of one tool from `search_tools`, otherwise `not_found`      |
 | `list_inbox`          | your own inbox: notifications from apps you may read (ADR 0022)                               |
 | `mark_inbox`          | mark items of your own inbox as read, unread or done                                          |
+| `summarize_inbox`     | short summary of your own open inbox by the chat model, `not_configured` without one          |
 | `resolve_refs`        | resolve `@{app:type:id}` references to title and status, `restricted` without read (ADR 0023) |
 | `list_backlinks`      | what points to an item, only if you may read both apps                                        |
 | `list_people`         | people and agents with `read` on an app, to mention them                                      |
@@ -210,8 +211,9 @@ Both show only tools of this session that the caller may execute: every
 platform tool (each checks its own grants when called) and the app tools
 with `execute`, checked again on every call, so a revoke hides a tool on the
 next call without a new connection. `describe_tool` takes the MCP name or the
-resource id and answers `not_found` with `unknown tool "<name>"` for a tool
-without a grant, exactly as for a tool that does not exist. Neither needs a
+resource id and answers `not_found` with `unknown tool "<name>"` for an app
+tool without a grant, exactly as for a tool that does not exist. Platform
+tools are always described; a description is no permission. Neither needs a
 grant of its own, like `search` and `whoami`. Each call is audited once
 (`search_tools`, `describe_tool`), without the query text. In a platform
 agent run both are offered and leave out the tools a run never gets

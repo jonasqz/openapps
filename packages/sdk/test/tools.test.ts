@@ -161,3 +161,68 @@ describe('parseArgs', () => {
     expect(parseArgs(schema, { name: 'Ada' })).toEqual({ name: 'Ada' });
   });
 });
+
+describe('createToolRoute — Grenzen der Eingabe', () => {
+  it('antwortet 400 statt 500 auf kaputte Prozent-Kodierung im Tool-Namen', async () => {
+    const handler = vi.fn(async () => 'nie');
+    const route = createToolRoute({ 'contacts.list': handler }, OPTIONS);
+    const response = await call(route, '%E0%A4%A');
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: 'invalid' });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('prueft die Kodierung erst nach der Signatur', async () => {
+    const route = createToolRoute({}, OPTIONS);
+    const response = await call(route, '%E0%A4%A', { headers: {} });
+    expect(response.status).toBe(401);
+  });
+
+  it('bricht einen Body ohne Content-Length an der Grenze ab, statt ihn ganz zu lesen', async () => {
+    const handler = vi.fn(async () => 'nie');
+    const route = createToolRoute({ 'contacts.list': handler }, { ...OPTIONS, maxBodyBytes: 1024 });
+    let pulled = 0;
+    // Ein endloser Strom: Ohne Abbruch an der Grenze kaeme der Aufruf nie zurueck.
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(512).fill(0x20));
+      },
+    });
+    const request = new Request('http://crm:3000/crm/api/tools/contacts.list', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...signed() },
+      body,
+      // Node verlangt `duplex` fuer einen Strom als Body.
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    expect(request.headers.get('content-length')).toBeNull();
+    const response = await route(request, { params: Promise.resolve({ tool: 'contacts.list' }) });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ message: 'body larger than 1024 bytes' });
+    expect(handler).not.toHaveBeenCalled();
+    expect(pulled).toBeLessThan(10);
+  });
+
+  it('liest einen Strom unter der Grenze vollstaendig', async () => {
+    const handler = vi.fn(async (args: unknown) => args);
+    const route = createToolRoute({ 'contacts.list': handler }, OPTIONS);
+    const encoder = new TextEncoder();
+    const parts = ['{"query":', '"m\u00fcller"}'];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of parts) controller.enqueue(encoder.encode(part));
+        controller.close();
+      },
+    });
+    const request = new Request('http://crm:3000/crm/api/tools/contacts.list', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...signed() },
+      body,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    const response = await route(request, { params: Promise.resolve({ tool: 'contacts.list' }) });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ query: 'müller' });
+  });
+});

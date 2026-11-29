@@ -362,3 +362,30 @@ describe('Env einer bestehenden App nachziehen', () => {
     }
   });
 });
+
+describe('Fehlerantworten des Deploy-Backends', () => {
+  it('reicht nur das Feld message durch, nie den Rest des Bodys (etwa Env-Werte)', async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          message: 'Validation failed.',
+          errors: { value: ['postgres://app:geheimes-passwort@db/app is invalid'] },
+        }),
+        { status: 422, headers: { 'content-type': 'application/json' } },
+      )) as typeof globalThis.fetch;
+    try {
+      const error = await createCoolifyBackend(config)
+        .setEnv('app-uuid-1', { DATABASE_URL: 'postgres://app:geheimes-passwort@db/app' })
+        .then(
+          () => new Error('resolved'),
+          (e: unknown) => e as Error,
+        );
+      expect(error.message).toContain('422');
+      expect(error.message).toContain('Validation failed.');
+      expect(error.message).not.toContain('geheimes-passwort');
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

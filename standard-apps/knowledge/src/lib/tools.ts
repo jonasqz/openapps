@@ -126,7 +126,8 @@ export const toolHandlers = {
     documents: await listDocuments(parseArgs(ListArgs, args), visibilityOf(ctx)),
   }),
   'documents.get': async (args, ctx) => getDocument(parseArgs(GetArgs, args), visibilityOf(ctx)),
-  'documents.delete': async (args) => deleteDocument(parseArgs(DeleteArgs, args).id),
+  'documents.delete': async (args, ctx) =>
+    deleteDocument(parseArgs(DeleteArgs, args).id, visibilityOf(ctx)),
   'documents.upsert': async (args, ctx) => {
     const sourceApp = sourceAppOf(ctx, 'documents.upsert');
     return upsertSourceDocument(parseArgs(UpsertArgs, args), sourceApp, ctx.user.id);

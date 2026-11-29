@@ -29,6 +29,7 @@ import { readEnv } from '../../../lib/env';
 import { lokalAppHref } from '../../../lib/lokal-links';
 import { domainContext } from '../../../lib/runtime';
 import { actorFromSession } from '../../../lib/session';
+import { publicErrorMessage } from '../../../lib/http';
 import { PageHeader } from '../page-header';
 import { AgentPanel, type HomeRun, type StartableAgent } from './agent-panel';
 import { InboxTriage, type HomeData } from './inbox-triage';
@@ -51,7 +52,7 @@ export default async function HomePage() {
       ...(appHref === undefined ? {} : { appHref }),
     });
   } catch (error) {
-    failure = error instanceof Error ? error.message : 'unknown error';
+    failure = publicErrorMessage(error, 'page:home');
   }
 
   // Nur mit Chat-Modell: ohne es gibt es weder Zusammenfassung noch Lauf.
@@ -68,7 +69,7 @@ export default async function HomePage() {
         .map((agent) => ({ agent: agent.agent, displayName: agent.displayName }));
       runs = [...(await listAgentRuns(ctx, { actor, limit: 10 })).runs];
     } catch (error) {
-      runsError = error instanceof Error ? error.message : 'unknown error';
+      runsError = publicErrorMessage(error, 'page:home');
     }
   }
 
@@ -84,7 +85,7 @@ export default async function HomePage() {
       setupItems = status.items;
       showSetup = !status.complete;
     } catch (error) {
-      setupError = error instanceof Error ? error.message : 'unknown error';
+      setupError = publicErrorMessage(error, 'page:home');
       showSetup = true;
     }
   }

@@ -1,4 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
+import { APP_NAME_PATTERN, TOOL_NAME_PATTERN } from '@openapps/app-manifest/names';
 import { SdkError } from './errors.js';
 import { APP_ID_ENV, MIN_SECRET_LENGTH } from './gateway.js';
 
@@ -36,8 +37,9 @@ export const APP_CALL_DEFAULT_TIMEOUT_MS = 10_000;
 /** Hoechstgroesse des Bodys, wie `createToolRoute` ihn annimmt. */
 export const APP_CALL_MAX_BODY_BYTES = 1024 * 1024;
 
-const APP_NAME = /^[a-z][a-z0-9-]{0,63}$/;
-const TOOL_NAME = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+/** Die eine Regel fuer App- und Tool-Namen (`@openapps/app-manifest/names`). */
+const APP_NAME = APP_NAME_PATTERN;
+const TOOL_NAME = TOOL_NAME_PATTERN;
 
 export interface AppCallSignatureInput {
   readonly secret: string;

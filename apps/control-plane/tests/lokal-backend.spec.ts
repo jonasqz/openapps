@@ -128,6 +128,14 @@ describe('lokales Deploy-Backend', () => {
 });
 
 describe('lokales Repo-Backend', () => {
+  it('erlaubt als einziger Anschluss eine Arbeitskopie des Aufrufers und kennt nur eigene Quellen', () => {
+    const repos = createLokalRepositoryBackend(config);
+    expect(repos.acceptsCallerWorkingCopy).toBe(true);
+    expect(repos.ownsRepository?.('https://lokal.invalid/crm')).toBe(true);
+    expect(repos.ownsRepository?.('https://lokal.invalid/../quellen')).toBe(false);
+    expect(repos.ownsRepository?.('https://github.com/acme/crm')).toBe(false);
+  });
+
   it('holt nur Quellen unter https://lokal.invalid/<app>', async () => {
     const repos = createLokalRepositoryBackend(config);
     await expect(

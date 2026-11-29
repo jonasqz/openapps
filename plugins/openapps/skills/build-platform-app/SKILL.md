@@ -124,16 +124,20 @@ the app is available at `http://127.0.0.1:8090/<name>`.
 from `app.json`, and `gitSha` of the pushed commit.
 
 To push you need no Git credentials of your own. Call `get_repo_access` with
-the app name. It returns the clone URL, the branch and the lines that set up
-the plugin's credential helper `git-credential-openapps` for this repo:
+the app name. It returns the clone URL, the branch, the repo's host and the
+lines that set up the plugin's credential helper `git-credential-openapps`
+for this repo and this host only. Use the lines exactly as returned:
 
 ```bash
 # first clone
-git -c credential.helper= -c 'credential.helper=openapps <app>' clone <cloneUrl>
+git -c 'credential.https://<host>.helper=' -c 'credential.https://<host>.helper=openapps <app>' clone <cloneUrl>
 # in an existing clone, for this repo only
-git config --local credential.helper ''
-git config --local --add credential.helper 'openapps <app>'
+git config --local 'credential.https://<host>.helper' ''
+git config --local --add 'credential.https://<host>.helper' 'openapps <app>'
 ```
+
+The helper only answers when git asks for the host of the app repo; a
+submodule or remote on another host gets nothing from it.
 
 The helper must be on `PATH` (it is in the plugin's `bin/` folder) and reads
 `OPENAPPS_MCP_URL` and `OPENAPPS_TOKEN`. On push, git asks it, and it fetches

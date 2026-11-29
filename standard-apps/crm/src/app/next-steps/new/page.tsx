@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { ErrorState } from '@openapps/ui';
 import { NextStepForm } from '@/components/forms/NextStepForm';
 import { TextLink } from '@/components/links';
@@ -17,6 +18,9 @@ export default async function NewNextStepPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const raw = await searchParams;
   const initial = {
     companyId: param(raw, 'company'),

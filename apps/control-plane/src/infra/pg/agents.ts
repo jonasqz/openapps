@@ -21,6 +21,9 @@ import type { Queryable } from './pool';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Ein Lauf in einem dieser Zustaende wird nicht mehr veraendert. */
+const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set(['succeeded', 'failed']);
+
 export function createModelUsageRepository(db: Queryable): ModelUsageRepository {
   return {
     async append(row) {
@@ -280,15 +283,31 @@ export function createAgentRunRepository(pool: pg.Pool): AgentRunRepository {
       if (patch.finishedAt !== undefined) set('finished_at', patch.finishedAt);
       if (patch.leaseUntil !== undefined) set('lease_until', patch.leaseUntil);
       params.push(id);
-      const { rows } = await pool.query<RunRow>(
-        sets.length === 0
-          ? `SELECT ${RUN_COLUMNS} FROM agent_runs WHERE id = $1`
-          : `UPDATE agent_runs SET ${sets.join(', ')} WHERE id = $${String(params.length)}
-             RETURNING ${RUN_COLUMNS}`,
-        sets.length === 0 ? [id] : params,
-      );
-      if (rows[0] === undefined) throw new NotFoundError(`agent run "${id}" does not exist`);
-      return toRun(rows[0]);
+      // Ein abgeschlossener Lauf bleibt abgeschlossen: Der Ablauf-Sweep
+      // (`failExpired`) und ein spaet fertig werdender Worker duerfen sich
+      // nicht gegenseitig ueberschreiben. Ein Abschluss (`succeeded`,
+      // `failed`) setzt deshalb `running` voraus, jede andere Aenderung
+      // einen noch offenen Lauf. Greift die Bedingung nicht, aendert sich
+      // nichts, und der Aufrufer bekommt den Lauf, wie er wirklich steht.
+      const guard =
+        patch.status !== undefined && TERMINAL_RUN_STATUSES.has(patch.status)
+          ? `status = 'running'`
+          : `status NOT IN ('succeeded', 'failed')`;
+      if (sets.length > 0 && UUID.test(id)) {
+        const { rows } = await pool.query<RunRow>(
+          `UPDATE agent_runs SET ${sets.join(', ')}
+            WHERE id = $${String(params.length)} AND ${guard}
+           RETURNING ${RUN_COLUMNS}`,
+          params,
+        );
+        if (rows[0] !== undefined) return toRun(rows[0]);
+      }
+      const current = UUID.test(id)
+        ? (await pool.query<RunRow>(`SELECT ${RUN_COLUMNS} FROM agent_runs WHERE id = $1`, [id]))
+            .rows[0]
+        : undefined;
+      if (current === undefined) throw new NotFoundError(`agent run "${id}" does not exist`);
+      return toRun(current);
     },
 
     async failExpired(now, errorCode, errorMessage) {

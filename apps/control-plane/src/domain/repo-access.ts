@@ -130,6 +130,28 @@ export interface IssuedGitCredential {
   /** Geht nur an den Credential Helper, nie in ein MCP-Tool. */
   readonly token: string;
   readonly expiresAt: Date;
+  /**
+   * Der Host aus der Clone-URL der App (`github.com`, mit Port, wenn einer
+   * dasteht). Der Helper gibt das Token nur heraus, wenn Git genau fuer
+   * diesen Host fragt; `null`, wenn die URL keine https-URL ist.
+   */
+  readonly host: string | null;
+}
+
+/**
+ * Host einer https-Clone-URL in Kleinbuchstaben, wie Git ihn dem Helper
+ * nennt (`host=<name>[:<port>]`), oder `null`. Andere Protokolle bekommen
+ * vom Helper ohnehin keinen Zugang.
+ */
+export function gitHostOf(cloneUrl: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(cloneUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.host === '') return null;
+  return url.host.toLowerCase();
 }
 
 /**
@@ -194,7 +216,12 @@ export async function issueGitCredential(
       }
 
       return {
-        value: { username: issued.username, token: issued.token, expiresAt },
+        value: {
+          username: issued.username,
+          token: issued.token,
+          expiresAt,
+          host: gitHostOf(app.source.git),
+        },
         detail: {
           appName: app.name,
           credentialId: stored.id,
@@ -219,6 +246,11 @@ export interface RepoAccess {
   };
   readonly credentialHelper: {
     readonly name: string;
+    /**
+     * Fuer diesen Host gilt der Helper, und nur fuer ihn (`credential.https://<host>.helper`).
+     * `null` ohne https-Clone-URL; dann gibt der Helper keinen Zugang heraus.
+     */
+    readonly host: string | null;
     /** Klonen mit dem Helper, ohne andere Helper, die das Token speichern wuerden. */
     readonly cloneCommand: string;
     /** In einem bestehenden Klon: nur fuer dieses Repo. */
@@ -251,6 +283,13 @@ export async function getRepoAccess(
       const setup = ctx.repositories.setup();
       const helper = `openapps ${app.name}`;
       const url = app.source.git;
+      const host = gitHostOf(url);
+      // Der Helper gilt nur fuer den Host des App-Repos. Ein Submodul oder ein
+      // Fetch auf einen anderen Host fragt ihn gar nicht erst; der Helper
+      // prueft den Host zusaetzlich selbst. Das leere `helper` davor haelt
+      // andere Helper (etwa den Schluesselbund) fuer diesen Host fern, damit
+      // niemand das kurzlebige Token speichert.
+      const key = host === null ? 'credential.helper' : `credential.https://${host}.helper`;
       return {
         value: {
           app: app.name,
@@ -259,10 +298,11 @@ export async function getRepoAccess(
           writeAccess: { state: setup.writeAccess, detail: setup.writeAccessDetail },
           credentialHelper: {
             name: GIT_CREDENTIAL_HELPER,
-            cloneCommand: `git -c credential.helper= -c 'credential.helper=${helper}' clone ${url}`,
+            host,
+            cloneCommand: `git -c '${key}=' -c '${key}=${helper}' clone ${url}`,
             configCommands: [
-              "git config --local credential.helper ''",
-              `git config --local --add credential.helper '${helper}'`,
+              `git config --local '${key}' ''`,
+              `git config --local --add '${key}' '${helper}'`,
             ],
             env: ['OPENAPPS_MCP_URL', 'OPENAPPS_TOKEN'],
           },

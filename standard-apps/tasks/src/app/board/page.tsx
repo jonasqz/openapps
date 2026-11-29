@@ -1,10 +1,10 @@
+import { requireUser } from '@openapps/sdk/next';
 import { Badge, Card, CardBody, CardHeader, EmptyState, ErrorState, PageHeader } from '@openapps/ui';
 import { FilterBar } from '@/components/FilterBar';
 import { ButtonLink, TextLink } from '@/components/links';
 import { MoveButtons } from '@/components/StatusButtons';
 import { parseFilters, toListArgs, type SearchParams } from '@/lib/filters';
 import { formatDate } from '@/lib/format';
-import { currentUser } from '@/lib/me';
 import { listProjects, type Project } from '@/lib/projects';
 import { listAssignees, listTasks, type Task } from '@/lib/tasks';
 import { PRIORITY_LABELS, STATUS_LABELS, STATUSES, type Status } from '@/lib/workflow';
@@ -27,10 +27,11 @@ const EMPTY: Record<Status, { title: string; description: string }> = {
  * `tasks.complete` (mit Undo). Filter wie in der Liste, ohne Status.
  */
 export default async function BoardPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  const user = await requireUser();
   const filters = { ...parseFilters(await searchParams), status: '' as const };
-  const user = await currentUser();
-  const effective = filters.assignee === 'me' && user === null ? { ...filters, assignee: '' } : filters;
-  const me = user?.email ?? null;
+  const me = user.email;
 
   let open: Task[] = [];
   let done: Task[] = [];
@@ -39,8 +40,8 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   let failed = false;
   try {
     [open, done, projects, assignees] = await Promise.all([
-      listTasks({ ...toListArgs(effective, OPEN_LIMIT), completed: false }, me),
-      listTasks({ ...toListArgs(effective, DONE_LIMIT), status: 'done' }, me),
+      listTasks({ ...toListArgs(filters, OPEN_LIMIT), completed: false }, me),
+      listTasks({ ...toListArgs(filters, DONE_LIMIT), status: 'done' }, me),
       listProjects(),
       listAssignees(),
     ]);

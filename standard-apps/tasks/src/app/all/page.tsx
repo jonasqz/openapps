@@ -1,9 +1,9 @@
+import { requireUser } from '@openapps/sdk/next';
 import { PageHeader } from '@openapps/ui';
 import { FilterBar } from '@/components/FilterBar';
 import { ButtonLink } from '@/components/links';
 import { TaskTable } from '@/components/TaskTable';
 import { isFiltered, parseFilters, toListArgs, type SearchParams } from '@/lib/filters';
-import { currentUser } from '@/lib/me';
 import { listProjects, type Project } from '@/lib/projects';
 import { toRowData } from '@/lib/rows';
 import { listAssignees, listTasks, type Task } from '@/lib/tasks';
@@ -18,18 +18,18 @@ const LIMIT = 200;
  * `tasks.list`.
  */
 export default async function AllTasksPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  const user = await requireUser();
   const filters = parseFilters(await searchParams);
-  const user = await currentUser();
 
   let tasks: Task[] = [];
   let projects: Project[] = [];
   let assignees: string[] = [];
   let failed = false;
   try {
-    // "Me" braucht eine Anmeldung; ohne sie faellt der Filter weg statt zu werfen.
-    const effective = filters.assignee === 'me' && user === null ? { ...filters, assignee: '' } : filters;
     [tasks, projects, assignees] = await Promise.all([
-      listTasks(toListArgs(effective, LIMIT), user?.email ?? null),
+      listTasks(toListArgs(filters, LIMIT), user.email),
       listProjects(),
       listAssignees(),
     ]);

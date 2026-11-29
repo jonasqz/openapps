@@ -13,7 +13,11 @@
  *    gemeint ist (ADR 0007: eine Domain, ein Pfad je App). Kein App-Pfad oder
  *    eine App, die nicht auf diesem Host liegt → 403.
  * 2. Keine Session → 302 auf den Login.
- * 3. Keine Freigabe auf die App → 403.
+ * 3. Keine Freigabe auf die App → 403. Ist der Pfad ein Tool der App
+ *    (`/<app>/api/tools/<tool>`), reicht `read` auf die App nicht: Dann
+ *    braucht es `execute` auf `tool:<app>.<tool>`, dieselbe Ressource wie
+ *    auf dem Weg ueber den Plattform-MCP. Sonst ruft ein Mensch mit
+ *    Leserecht aus dem Browser jedes Tool der App, auch die schreibenden.
  * 4. Sonst 200 mit den fuenf Identitaets-Headern aus Spec 3.1, den zwei
  *    Nav-Headern der gemeinsamen Leiste (ADR 0017) und den zwei Headern der
  *    lesbaren Apps (ADR 0020), notfalls leer.
@@ -23,6 +27,15 @@
  * Control Plane. Ohne Session 401, mit Session 200 **ohne** Identitaets-
  * Header: Die Control Plane liest die Session selbst aus dem Cookie.
  *
+ * Das Session-Cookie der Control Plane kommt nie in einer App an: Traefik
+ * ersetzt `Cookie` nach dieser Pruefung durch das, was diese Antwort
+ * mitgibt (`FORWARD_AUTH_REPLACED_HEADERS` in `domain/gateway-config.ts`).
+ * Fuer die Control Plane selbst und `/_platform/…` gibt sie den Cookie
+ * zurueck, fuer Apps nie.
+ *
+ * Ins Audit geht nur der Pfad, nie die Query: Dort koennen Suchbegriffe,
+ * Namen oder Tokens stehen.
+ *
  * Jede Antwort ausser 2xx heisst „nein". Auch ein Fehler in dieser Route heisst
  * „nein": es gibt keinen Pfad, auf dem ein Ausfall der Control Plane Apps
  * oeffnet. Nichts wird gecacht — ein Widerruf wirkt beim naechsten Aufruf.
@@ -30,6 +43,7 @@
 
 import {
   appNameFromPath,
+  can,
   canAccessApp,
   gatewayHost,
   PLATFORM_PATH_PREFIX,
@@ -44,6 +58,7 @@ import {
   EMPTY_READABLE_APPS_HEADERS,
   type Actor,
 } from '../../../../domain';
+import { parseToolResourceId } from '../../../../domain/naming';
 import { currentUser } from '../../../../lib/actor';
 import { readEnv } from '../../../../lib/env';
 import { domainContext } from '../../../../lib/runtime';
@@ -125,12 +140,12 @@ async function handle(request: Request): Promise<Response> {
     // Schritt 1a: die Control Plane selbst.
     if (host === env.controlPlaneHost) {
       if (isPublicControlPlanePath(pathOnly(path))) {
-        return new Response(null, { status: 200 });
+        return allowWithCookie(request);
       }
       const user = await currentUser(request);
       return user === null
         ? redirectToLogin(env.controlPlaneHost, host, path)
-        : new Response(null, { status: 200 });
+        : allowWithCookie(request);
     }
 
     // Schritt 1a': die Pfade der Plattform auf dem Host der Apps (ADR 0021).
@@ -154,6 +169,7 @@ async function handle(request: Request): Promise<Response> {
 
     // Schritt 3: Freigabe.
     const actor = { kind: 'user' as const, id: user.userId, groups: user.groups };
+    const auditPath = pathOnly(path);
     const allowed = await canAccessApp(ctx, actor, 'read', app);
 
     await recordAudit(ctx, {
@@ -162,10 +178,36 @@ async function handle(request: Request): Promise<Response> {
       resource: { kind: 'app', id: app.id },
       outcome: allowed ? 'allowed' : 'denied',
       reason: allowed ? null : 'no grant on the app',
-      detail: { host, path },
+      detail: { host, path: auditPath },
     });
 
     if (!allowed) return deny('no grant on the app');
+
+    // Schritt 3b: ein Tool der App braucht `execute` auf genau dieses Tool.
+    const toolPath = toolPathOf(auditPath);
+    if (toolPath.kind !== 'none') {
+      const toolResourceId =
+        toolPath.kind === 'tool' ? toolResourceIdFor(app, toolPath.tool) : null;
+      const toolAllowed =
+        toolResourceId !== null &&
+        (await can(ctx, actor, 'execute', { kind: 'tool', id: toolResourceId }));
+      const reason =
+        toolResourceId === null ? 'unclear tool path' : toolAllowed ? null : 'no grant on the tool';
+      await recordAudit(ctx, {
+        actor,
+        action: 'forward_auth_tool',
+        // Ohne lesbaren Tool-Namen gibt es keine Tool-Ressource; dann steht
+        // die App als Ressource, der Pfad im Detail.
+        resource:
+          toolResourceId === null
+            ? { kind: 'app', id: app.id }
+            : { kind: 'tool', id: toolResourceId },
+        outcome: toolAllowed ? 'allowed' : 'denied',
+        reason,
+        detail: { host, path: auditPath },
+      });
+      if (!toolAllowed) return deny(reason ?? 'no grant on the tool');
+    }
 
     // Schritt 4: die fuenf Header, signiert mit dem Secret **dieser** App.
     const identity = {
@@ -262,7 +304,64 @@ async function platformPath(
       headers: { 'content-type': 'text/plain' },
     });
   }
-  return new Response(null, { status: 200 });
+  // Der Dienst dahinter ist die Control Plane und liest die Session selbst.
+  return allowWithCookie(request);
+}
+
+/**
+ * 200 fuer einen Pfad, hinter dem die Control Plane selbst antwortet. Der
+ * Cookie geht unveraendert zurueck, weil Traefik ihn sonst aus der Anfrage an
+ * den Dienst loescht (`FORWARD_AUTH_REPLACED_HEADERS`). Nur hier, nie fuer
+ * eine App.
+ */
+function allowWithCookie(request: Request): Response {
+  const cookie = request.headers.get('cookie');
+  return new Response(null, {
+    status: 200,
+    headers: cookie === null ? {} : { cookie },
+  });
+}
+
+type ToolPath =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'tool'; readonly tool: string }
+  | { readonly kind: 'unclear' };
+
+/**
+ * Ist dieser Pfad ein Tool-Aufruf der App (`/<app>/api/tools/<tool>`)?
+ *
+ * Grosszuegig erkannt, streng entschieden: einmal dekodiert, leere Segmente
+ * uebersprungen, `api` und `tools` ohne Ruecksicht auf Gross- und
+ * Kleinschreibung. Alles, was nach Tool aussieht, aber kein eindeutiger Name
+ * ist (kein Name, weitere Segmente, `..`, kaputte Kodierung), ist `unclear`
+ * und wird abgewiesen — lieber ein 403 zu viel als ein Tool ohne Pruefung.
+ */
+function toolPathOf(path: string): ToolPath {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return /tools/i.test(path) ? { kind: 'unclear' } : { kind: 'none' };
+  }
+  const segments = decoded.split('/').filter((segment) => segment !== '' && segment !== '.');
+  if (segments.length < 3) return { kind: 'none' };
+  if (segments[1]?.toLowerCase() !== 'api' || segments[2]?.toLowerCase() !== 'tools') {
+    return segments.includes('..') ? { kind: 'unclear' } : { kind: 'none' };
+  }
+  const tool = segments[3];
+  if (segments.length !== 4 || tool === undefined || tool === '..') return { kind: 'unclear' };
+  return { kind: 'tool', tool };
+}
+
+/** `<app>.<tool>` wie im MCP (`listAppTools`), oder `null`, wenn der Name keiner ist. */
+function toolResourceIdFor(app: App, tool: string): string | null {
+  const id = `${app.name}.${tool}`;
+  try {
+    parseToolResourceId(id);
+    return id;
+  } catch {
+    return null;
+  }
 }
 
 function deny(reason: string): Response {

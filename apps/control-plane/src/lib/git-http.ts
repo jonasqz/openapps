@@ -81,6 +81,9 @@ export async function handleGitCredentials(
         username: issued.username,
         password: issued.token,
         expiresAt: issued.expiresAt.toISOString(),
+        // Fuer welchen Host das Token gilt; der Helper vergleicht ihn mit
+        // dem, den Git nennt, und antwortet sonst nichts.
+        host: issued.host,
       }),
     );
   } catch (error) {

@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { notFound } from 'next/navigation';
 import { ToolNotFoundError } from '@openapps/sdk';
 import { Badge, Card, CardBody, CardHeader, ErrorState, PageHeader, Tabs } from '@openapps/ui';
@@ -18,6 +19,9 @@ export const dynamic = 'force-dynamic';
 
 /** Ein Kontakt mit Deals, naechsten Schritten und Zeitleiste. Tool: `contacts.get`. */
 export default async function ContactPage({ params }: { params: Promise<{ id: string }> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const parsed = uuid.safeParse((await params).id);
   if (!parsed.success) notFound();
 

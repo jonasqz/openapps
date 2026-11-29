@@ -68,6 +68,10 @@ import {
   audited,
   getRepoAccess,
   getSetupStatus,
+  summarizeInbox,
+  SUMMARY_LIMITS,
+  DomainError,
+  NotConfiguredError,
   NotFoundError,
   ValidationError,
 } from '@openapps/control-plane/domain';
@@ -191,7 +195,7 @@ export const requestDeployTool = defineTool({
   name: 'request_deploy',
   title: 'Request deploy',
   description:
-    'Deploys a pushed commit: the platform fetches it from the app repo itself (pass repoDir only for local runs). Starts the review gate (gitleaks, semgrep, UI linter, tool parity, manifest check, Claude report) and deploys only if it passes. A blocking finding from any scanner prevents the deploy; the Claude report alone never approves.',
+    'Deploys a pushed commit: the platform fetches it from the app repo itself. repoDir is a folder on the platform host and only for the local backend; leave it out on a server, where it is rejected. Starts the review gate (gitleaks, semgrep, UI linter, tool parity, manifest check, Claude report) and deploys only if it passes. A blocking finding from any scanner prevents the deploy; the Claude report alone never approves.',
   schema: z.object({
     app: z.string(),
     version: z.string(),
@@ -490,7 +494,7 @@ export const searchTool = defineTool({
   }),
   async handler({ ctx, actor, correlationId, invoker }, input) {
     if (invoker === undefined) {
-      throw new Error('search is not available here: no connection to the apps');
+      throw new NotConfiguredError('search is not available here: no connection to the apps');
     }
     return searchApps(ctx, {
       actor,
@@ -523,7 +527,7 @@ function hitOf(entry: CatalogEntry) {
 
 function catalogOf(catalog: ToolCatalog | undefined, tool: string): ToolCatalog {
   if (catalog === undefined) {
-    throw new Error(`${tool} is not available here: no tool catalog for this session`);
+    throw new NotConfiguredError(`${tool} is not available here: no tool catalog for this session`);
   }
   return catalog;
 }
@@ -595,7 +599,7 @@ export const describeToolTool = defineTool({
   name: 'describe_tool',
   title: 'Describe a tool',
   description:
-    'Returns the full description and input schema of one tool you may execute in this session: {tool: {name, kind, resourceId, app, title, description, inputSchema}}. Argument: name, the MCP name from search_tools (for example tasks__tasks__create) or the resource id (tasks.tasks.create). A tool you may not execute answers not_found, the same as a tool that does not exist. App tools take their arguments as an object in the args field; the description names them.',
+    'Returns the full description and input schema of one tool listed by search_tools in this session: {tool: {name, kind, resourceId, app, title, description, inputSchema}}. Argument: name, the MCP name from search_tools (for example tasks__tasks__create) or the resource id (tasks.tasks.create). An app tool without execute on it answers not_found, the same as a tool that does not exist. Platform tools are always described; each checks its own grants only when you call it, so a description is no permission. App tools take their arguments as an object in the args field; the description names them.',
   schema: z.object({ name: z.string() }),
   async handler({ ctx, actor, correlationId, catalog }, input) {
     const tools = catalogOf(catalog, 'describe_tool');
@@ -666,6 +670,26 @@ export const listInboxTool = defineTool({
   },
 });
 
+/**
+ * Die KI-Zusammenfassung des eigenen Eingangs, dieselbe Domaenenfunktion wie
+ * `POST /api/inbox/summary`. Dieselbe Pruefung wie die Route: Jeder
+ * Angemeldete fasst nur den eigenen Eingang zusammen, und nur Zeilen aus
+ * Apps, die er jetzt lesen darf. Im Lauf ausgeschlossen (`RUN_EXCLUDED_TOOLS`):
+ * Es ist ein eigener Modell-Aufruf.
+ */
+export const summarizeInboxTool = defineTool({
+  name: 'summarize_inbox',
+  title: 'Summarize my inbox',
+  description: `Summarizes your own open inbox with the platform's chat model in at most five bullet points: what needs attention first, then what is informational. Returns {summary, items, withheld}: summary is null when there is nothing to summarize; items is how many entries went into it (at most ${String(SUMMARY_LIMITS.items)}, titles only); withheld counts entries from local-only apps that were kept from an external model provider. Only apps you may read are included. Answers not_configured when the platform has no chat model. Not available inside platform agent runs.`,
+  schema: z.object({}),
+  async handler({ ctx, actor, correlationId }) {
+    return summarizeInbox(ctx, {
+      actor,
+      ...(correlationId === undefined ? {} : { correlationId }),
+    });
+  },
+});
+
 export const markInboxTool = defineTool({
   name: 'mark_inbox',
   title: 'Mark inbox items',
@@ -703,7 +727,7 @@ export const resolveRefsTool = defineTool({
   }),
   async handler({ ctx, actor, correlationId, invoker, refCache }, input) {
     if (invoker === undefined) {
-      throw new Error('resolve_refs is not available here: no connection to the apps');
+      throw new NotConfiguredError('resolve_refs is not available here: no connection to the apps');
     }
     return resolveRefs(ctx, {
       actor,
@@ -981,6 +1005,7 @@ export const platformTools: readonly AnyToolDefinition[] = [
   describeToolTool,
   listInboxTool,
   markInboxTool,
+  summarizeInboxTool,
   resolveRefsTool,
   listBacklinksTool,
   listPeopleTool,
@@ -1038,13 +1063,44 @@ export async function runTool<Schema extends z.ZodTypeAny>(
     const value = await tool.handler(call, parsed.data);
     return { ok: true, value };
   } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code: unknown }).code)
-        : 'internal_error';
-    return {
-      ok: false,
-      error: { code, message: error instanceof Error ? error.message : String(error) },
-    };
+    // Nur Fehler der Domaene tragen ihre Meldung nach aussen; sie sind fuer
+    // Aufrufer geschrieben. Alles andere (Treiber, Netz, Programmfehler) kann
+    // Inneres tragen, etwa eine Verbindungs-URL; es geht nur ins Log.
+    if (error instanceof DomainError) {
+      return { ok: false, error: { code: error.code, message: error.message } };
+    }
+    logInternalError(`tool ${tool.name}`, call.correlationId, error);
+    return { ok: false, error: { code: 'internal_error', message: INTERNAL_ERROR_MESSAGE } };
   }
+}
+
+export const INTERNAL_ERROR_MESSAGE = 'the call failed because of an internal error';
+
+/**
+ * Entfernt, was in einer Fehlermeldung wie ein Secret aussieht: Bearer-Werte,
+ * Agent-Tokens, Passwoerter in URLs, `key=value` mit Secret-Namen.
+ */
+export function redactSecrets(text: string): string {
+  return text
+    .replace(/(bearer\s+)\S+/gi, '$1[redacted]')
+    .replace(/\boac_[A-Za-z0-9._-]+/g, '[redacted]')
+    .replace(/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, '[redacted]')
+    .replace(/(\/\/[^\s/:@]+):[^\s/@]+@/g, '$1:[redacted]@')
+    .replace(
+      /\b([A-Za-z_]*(?:secret|token|password|passwd|api[_-]?key)[A-Za-z_]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi,
+      '$1$2[redacted]',
+    );
+}
+
+/** Ins Log des Servers: Art und Meldung des Fehlers, ohne Secrets, ohne Stack. */
+export function logInternalError(
+  where: string,
+  correlationId: string | undefined,
+  error: unknown,
+): void {
+  const name = error instanceof Error ? error.name : typeof error;
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(
+    `[platform-mcp] ${where} failed${correlationId === undefined ? '' : ` (${correlationId})`}: ${name}: ${redactSecrets(message).slice(0, 500)}\n`,
+  );
 }

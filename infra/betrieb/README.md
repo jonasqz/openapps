@@ -85,7 +85,8 @@ CP=$(docker ps --format '{{.Names}}' | grep control-plane | head -1)
 
 # a) Migrations ran, file written
 docker logs "$CP" 2>&1 | grep -E 'applied|no new migration|gateway configuration|ALARM|WARN'
-#    expected: "applied: 0001_… 0015_…" and "gateway configuration written: 2 router(s)."
+#    expected: "applied: 0001_… …" listing every migration up to the newest one in
+#    apps/control-plane/migrations, and "gateway configuration written: 2 router(s)."
 #    (control plane and catch-all; every app adds one more)
 
 # b) The file lies next to the proxy
@@ -195,13 +196,128 @@ step was forgotten, the deploy ends as `failed` with a message that names
 (ADR 0024) Knowledge 0.3 still only searches with full text, but it needs the
 extension all the same: its migration creates the vector column.
 
+## 8. Backups
+
+The volume `openapps-postgres` is the only state of the platform that is not
+in a Git repo. It holds the database `openapps` with **everything**:
+
+- the platform's own tables: apps, deployments, grants, groups, agent
+  identities, sessions, audit log, events, git credentials;
+- **one schema per app** with all data of that app (every wiki page, CRM
+  record, document and task), plus the app roles in the cluster.
+
+Losing the volume loses the data of every app. Coolify does not back up the
+volumes of a Docker Compose resource by itself. Set up one of the two ways
+below before the first app holds real data, and test a restore once.
+
+The dump is taken as the superuser **inside** the container, over the local
+socket. No password leaves the container, and no port is opened.
+
+**Option A: a cron job on the host** (works with any Coolify version):
+
+```bash
+# /etc/cron.d/openapps-backup: every night at 03:15, keep 14 days
+15 3 * * * root /usr/local/bin/openapps-backup >> /var/log/openapps-backup.log 2>&1
+```
+
+```bash
+#!/bin/sh
+# /usr/local/bin/openapps-backup  (chmod 0700, owned by root)
+set -eu
+dir=/var/backups/openapps
+mkdir -p "$dir" && chmod 0700 "$dir"
+PG=$(docker ps --format '{{.Names}}' | grep postgres | grep -v coolify | head -1)
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+# Roles first (app roles, openapps_owner; passwords as SCRAM hashes), then the database.
+docker exec "$PG" pg_dumpall -U postgres --roles-only > "$dir/roles-$stamp.sql"
+docker exec "$PG" pg_dump -U postgres -d openapps -Fc > "$dir/openapps-$stamp.dump"
+find "$dir" -type f -mtime +14 -delete
+```
+
+Copy `/var/backups/openapps` off the server as well (for example with
+`restic` or `rclone` to an object storage); a backup on the same disk does not
+survive the loss of the server. The files contain all app data and the role
+password hashes: store them encrypted and with the same access rules as the
+server itself.
+
+**Option B: Coolify's scheduled tasks.** In the resource, under **Scheduled
+Tasks**, add a task on the service `postgres` with the frequency `15 3 * * *`
+and the command
+
+```bash
+sh -c 'pg_dump -U postgres -d openapps -Fc > /var/lib/postgresql/data/backup-openapps.dump && pg_dumpall -U postgres --roles-only > /var/lib/postgresql/data/backup-roles.sql'
+```
+
+This keeps only the latest dump, and inside the same volume. It protects
+against a broken migration or a deleted table, not against losing the disk.
+Copy the files off the server from the host
+(`docker cp "$PG":/var/lib/postgresql/data/backup-openapps.dump …`).
+Coolify's own "Backups" page applies to databases created as a Coolify
+database resource, not to a Postgres service inside a Compose stack; it does
+not see this volume.
+
+**Restore** (onto a running stack, for example after deploying it on a new
+server with an empty volume):
+
+```bash
+# 1. Stop the control plane so that nothing writes while the data is replaced.
+CP=$(docker ps --format '{{.Names}}' | grep control-plane | head -1)
+PG=$(docker ps --format '{{.Names}}' | grep postgres | grep -v coolify | head -1)
+docker stop "$CP"
+# 2. Copy the backup files to the server (here: the current directory).
+# 3. Roles: errors for roles that already exist (postgres, openapps_owner) are expected.
+docker exec -i "$PG" psql -U postgres -d postgres < roles-<stamp>.sql
+# 4. The database: replaces the empty one the init script created.
+docker exec "$PG" psql -U postgres -d postgres -c 'DROP DATABASE openapps WITH (FORCE)'
+docker exec "$PG" psql -U postgres -d postgres -c 'CREATE DATABASE openapps OWNER openapps_owner'
+docker exec -i "$PG" pg_restore -U postgres -d openapps --exit-on-error < openapps-<stamp>.dump
+# 5. Start the control plane again. It applies only migrations newer than the dump.
+docker start "$CP"
+```
+
+Then check step 4 a) above ("no new migration" or only newer ones) and sign
+in. A test restore into a second, throwaway stack is the only proof that the
+backups are usable.
+
+If the restored `openapps_owner` keeps the old password hash, set
+`OPENAPPS_OWNER_PASSWORD` in Coolify to the old value, or set the new one:
+`ALTER ROLE openapps_owner PASSWORD '…'` as the superuser, typed in an
+interactive `psql` session, never in a script.
+
+## 9. Postgres superuser
+
+The database sits in the Coolify network, which every app shares. The role of
+the control plane and the app roles log in by password over that network; what
+they may do is limited by their role (DoD 3). The superuser `postgres` is
+different: whoever knows its password stands above every role and every
+schema. On a **fresh volume** the init script `30-superuser-local.sh` rejects
+every TCP login of the superuser, whatever the password, so it only works
+over the local socket inside the container (`docker exec … psql -U postgres`,
+`openapps-vector`, the backup above).
+
+On a server whose volume existed **before** that script, add the same lines
+once by hand and reload:
+
+```bash
+PG=$(docker ps --format '{{.Names}}' | grep postgres | grep -v coolify | head -1)
+docker exec "$PG" sh -c 'grep -q "^# openapps: superuser local only" "$PGDATA/pg_hba.conf" || \
+  { printf "%s\n" "# openapps: superuser local only (30-superuser-local.sh)" \
+      "host all postgres 0.0.0.0/0 reject" "host all postgres ::/0 reject"; \
+    cat "$PGDATA/pg_hba.conf"; } > /tmp/hba && cat /tmp/hba > "$PGDATA/pg_hba.conf" && rm /tmp/hba'
+docker exec "$PG" psql -U postgres -c 'SELECT pg_reload_conf()'
+# check: the first lines are the two reject lines
+docker exec "$PG" psql -U postgres -tA -c \
+  "SELECT line_number, type, user_name, auth_method FROM pg_hba_file_rules ORDER BY line_number LIMIT 3"
+```
+
+Until then, keep `POSTGRES_SUPERUSER_PASSWORD` long and random and only in
+Coolify.
+
 ## What is deliberately still missing here
 
 - **A run against a real Coolify.** The adapter is written against the source
   code of Coolify v4.7.1 and tested against doubles. The first real deploy of an
   app is the proof that is missing.
-- **Backups.** The volume `openapps-postgres` holds grants, audit log, groups
-  and agent identities. Coolify does not back it up by itself.
 - **OAuth for MCP.** Today only a bearer token in the header
   ([ADR 0009](../../docs/decisions/0009-plattform-mcp-im-selben-container.md),
   German).

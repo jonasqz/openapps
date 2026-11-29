@@ -34,7 +34,7 @@ und ohne Traefik.
 | `packages/sdk`                                                                                  | Gateway-Signal (HMAC) und schema-gebundener DB-Client — 54 Tests                                                                                                                                                                                                                    |
 | `packages/ui`                                                                                   | Tokens, 15 Komponenten, 5 Muster, App-Shell, 5 Linter-Regeln — 189 Tests, gerendert geprüft                                                                                                                                                                                         |
 | `apps/control-plane`                                                                            | Domäne, Rechtemodell, Review-Gate, Rollback, Forward-Auth-Route, Gruppenpflege — 211 Tests, davon drei Dateien gegen echtes Postgres                                                                                                                                                |
-| `apps/platform-mcp`                                                                             | sechs Tools, `list_grants`, fünf für Gruppen und drei für Agent-Identitäten (15 gesamt), App-Tool-Weiterleitung, `how_to_build_app` — 11 Tests                                                                                                                                      |
+| `apps/platform-mcp`                                                                             | Tools für Apps, Deploys, Rechte, Gruppen, Agent-Identitäten, Suche, Inbox, Verweise, Agent-Läufe, Gedächtnis und Einrichtungs-Status (die vollständige Liste steht in `apps/platform-mcp/src/tools.ts`), App-Tool-Weiterleitung, `how_to_build_app` — 11 Tests                      |
 | `templates/starter-app`                                                                         | Manifest, OpenAPI, Migration, Handler, Liste, UI-Linter verdrahtet — 4 Tests                                                                                                                                                                                                        |
 | Woche-1-Spec zur Forward-Auth                                                                   | steht in Fassung 2, nach ADR 0007 und 0008 ([`specs/woche-1-forward-auth.md`](specs/woche-1-forward-auth.md))                                                                                                                                                                       |
 | Nachweis-Mappe `docs/nachweise/`                                                                | zwei lokale Läufe liegen vor: der alte Aufbau (acht Fälle OK) und der heutige (neun Fälle, einer gefallen). Beide gegen einen Stub, keiner gegen echte Control Plane oder echtes Coolify-Update                                                                                     |
@@ -70,9 +70,9 @@ In dieser Reihenfolge, weil das Riskanteste zuerst kommt:
 3. **Scanner wirklich laufen lassen** — gitleaks und semgrep als Prozess gegen
    ein Test-Repo mit eingebautem Secret (DoD 4).
 4. **ADR 0005 umsetzen:** ein Vokabular für Subjekte.
-5. **Die Control Plane in die App-Shell setzen.** Die Shell aus `@openapps/ui`
-   steht, die Control Plane trägt sie noch nicht — die Login-Seite muss
-   außerhalb liegen, das braucht eine Routengruppe.
+5. ~~**Die Control Plane in die App-Shell setzen.**~~ Erledigt: Die
+   Verwaltung liegt in der Routengruppe `(verwaltung)` und trägt die
+   `PlatformShell` aus `@openapps/ui`; die Login-Seite liegt außerhalb.
 6. **Einen Fakten-Sammler für Spec 3.3.** Ohne ihn sind „kein veröffentlichter
    Host-Port“ und „kein zweites Netz“ pro Deploy ein Hinweis, keine Sperre.
 7. **`degraded` sichtbar machen.** Der Status existiert in Datenbank und

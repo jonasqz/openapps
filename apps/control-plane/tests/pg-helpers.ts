@@ -6,6 +6,11 @@
  * fehlgeschlagener — und `pnpm check` soll auf einem Rechner ohne Docker nicht
  * rot sein.
  *
+ * **Ausnahme CI (`CI=true`):** Dort steht die Instanz als Service bereit
+ * (.github/workflows/ci.yml). Ist sie nicht erreichbar oder fehlt pgvector,
+ * scheitert der Lauf. Sonst waere CI gruen, ohne dass ein einziger Test gegen
+ * Postgres gelaufen ist — genau das ist frueher still passiert.
+ *
  * Erreichbar heisst: `TEST_DATABASE_URL` (oder der Default unten) nimmt eine
  * Verbindung an.
  *
@@ -53,11 +58,44 @@ export async function postgresReachable(): Promise<boolean> {
   try {
     await probe.query('SELECT 1');
     return true;
-  } catch {
+  } catch (error) {
+    if (inCi()) {
+      // In CI ist ein fehlendes Postgres ein Fehler der Pipeline, kein
+      // fehlender Nachweis. Die URL ohne Passwort in die Meldung.
+      throw new Error(
+        `CI=true, but the test Postgres at ${redactedUrl(TEST_DATABASE_URL)} is not reachable: ${errorMessage(error)}`,
+      );
+    }
     return false;
   } finally {
     await probe.end().catch(() => undefined);
   }
+}
+
+/** Laeuft der Test in CI? GitHub Actions setzt `CI=true`, turbo reicht es durch. */
+function inCi(): boolean {
+  return process.env.CI === 'true';
+}
+
+function redactedUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    if (url.password !== '') url.password = '***';
+    return url.toString();
+  } catch {
+    return '(unparseable TEST_DATABASE_URL)';
+  }
+}
+
+function errorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  if (error.message !== '') return error.message;
+  // ECONNREFUSED kommt als AggregateError ohne eigene Meldung (IPv4 und IPv6).
+  if (error instanceof AggregateError) {
+    return error.errors.map((inner: unknown) => errorMessage(inner)).join('; ');
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return code ?? error.name;
 }
 
 export interface PgFixture {
@@ -172,19 +210,30 @@ export const TEST_OWNER_ROLE = OWNER_ROLE;
 /**
  * Bringt die Test-Instanz pgvector mit? Einmal beim Laden der Datei gefragt,
  * damit `it.skipIf` die Antwort synchron hat. Nicht erreichbar: `false`.
+ * In CI scheitert die Frage statt `false` zu liefern (siehe oben).
  */
 export async function vectorAvailable(): Promise<boolean> {
   const probe = new Pool({ connectionString: TEST_DATABASE_URL, connectionTimeoutMillis: 1500 });
+  let available: boolean;
   try {
     const { rows } = await probe.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM pg_available_extensions WHERE name = 'vector'`,
     );
-    return (rows[0]?.n ?? 0) > 0;
-  } catch {
+    available = (rows[0]?.n ?? 0) > 0;
+  } catch (error) {
+    if (inCi()) {
+      throw new Error(`CI=true, but the pgvector probe failed: ${errorMessage(error)}`);
+    }
     return false;
   } finally {
     await probe.end().catch(() => undefined);
   }
+  if (!available && inCi()) {
+    throw new Error(
+      'CI=true, but the test Postgres has no pgvector (package postgresql-16-pgvector missing).',
+    );
+  }
+  return available;
 }
 
 /** Richtet pgvector wie `openapps-vector` ein, als Superuser, in der Datenbank der Tests. */

@@ -22,6 +22,7 @@ import { describeActor, type ActorDescription, type ActorGrant } from '../../../
 import { currentUser } from '../../../lib/actor';
 import { domainContext } from '../../../lib/runtime';
 import { actorFromSession } from '../../../lib/session';
+import { publicErrorMessage } from '../../../lib/http';
 import { PageHeader } from '../page-header';
 
 export const dynamic = 'force-dynamic';
@@ -119,7 +120,7 @@ export default async function SettingsPage(): Promise<JSX.Element> {
   try {
     me = await describeActor(domainContext(), actorFromSession(user), { email: user.email });
   } catch (error) {
-    failure = error instanceof Error ? error.message : 'unknown error';
+    failure = publicErrorMessage(error, 'page:settings');
   }
 
   return (

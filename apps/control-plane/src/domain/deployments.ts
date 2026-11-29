@@ -4,6 +4,7 @@
  * `pass` an das Backend uebergeben. Es gibt keinen Pfad, der das Gate umgeht.
  */
 
+import { semverSchema } from '@openapps/app-manifest';
 import { appAuthSecret, appCallSecret } from './app-secret';
 import { audited, record } from './audit';
 import { requireAppPermission } from './apps';
@@ -11,7 +12,13 @@ import { appContainerPort } from './app-port';
 import { appIdOf, gatewayHost } from './gateway-identity';
 import { buildGatewayConfig, gatewayConfigProblems } from './gateway-config';
 import { appPathFor, gatewayAliasFor } from './naming';
-import { ConflictError, NotFoundError, ReviewBlockedError } from './errors';
+import {
+  ConflictError,
+  DomainError,
+  NotFoundError,
+  ReviewBlockedError,
+  ValidationError,
+} from './errors';
 import { requireCodeStorage, tagLiveRelease } from './repo-access';
 import type { DomainContext } from './context';
 import type { GatewayDynamicConfig } from './gateway-config';
@@ -27,8 +34,9 @@ export interface RequestDeployInput {
   /**
    * Arbeitskopie, in der die Scanner laufen. Ohne Angabe — der Normalfall —
    * holt die Control Plane den Commit selbst aus dem Repo der App
-   * (`RepositoryBackend.checkout`). Ein Pfad hier ist nur fuer Laeufe gedacht,
-   * die auf demselben Rechner wie die Control Plane stattfinden (Tests, CI).
+   * (`RepositoryBackend.checkout`). Ein Pfad hier gilt nur, wenn der
+   * Repo-Anschluss das ausdruecklich erlaubt (`acceptsCallerWorkingCopy`,
+   * nur lokal); sonst wird der Aufruf abgewiesen.
    */
   readonly repoDir?: string;
   /**
@@ -75,6 +83,38 @@ export type GatewayConfigReport =
   | { readonly state: 'unreachable'; readonly reason: string }
   | { readonly state: 'skipped'; readonly reason: string };
 
+/** Ein voller Commit-Hash. Ein kurzer ist mehrdeutig und wird nicht gespeichert. */
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * Was am Aufruf selbst nicht stimmt, bevor irgendetwas entsteht. Wirft
+ * `ValidationError`; die Meldung nennt das Feld, nie einen Pfad.
+ */
+function validateDeployInput(ctx: DomainContext, input: RequestDeployInput): string {
+  if (input.repoDir !== undefined && ctx.repositories.acceptsCallerWorkingCopy !== true) {
+    // Sonst prueft das Gate einen Pfad, den der Aufrufer waehlt, und gebaut
+    // wird trotzdem der Commit aus dem Register.
+    throw new ValidationError(
+      'repoDir is only accepted when the platform runs locally. Omit it: the platform fetches the commit from the app repo itself.',
+    );
+  }
+  if (!semverSchema.safeParse(input.version).success) {
+    throw new ValidationError('version must be an exact semver version, e.g. 1.2.3');
+  }
+  const gitSha = input.gitSha.trim().toLowerCase();
+  if (!FULL_SHA.test(gitSha)) {
+    throw new ValidationError(
+      'gitSha must be the full 40-character commit hash (git rev-parse HEAD), not a short one or a branch',
+    );
+  }
+  return gitSha;
+}
+
+/** Die Meldung einer Ursache, fuer das Audit-Log. */
+function causeMessage(cause: unknown): string {
+  return (cause instanceof Error ? cause.message : String(cause)).slice(0, 500);
+}
+
 export async function requestDeploy(
   ctx: DomainContext,
   input: RequestDeployInput,
@@ -87,7 +127,11 @@ export async function requestDeploy(
       actor: input.actor,
       action: 'request_deploy',
       resource: { kind: 'app', id: app.id },
-      detail: { version: input.version, gitSha: input.gitSha },
+      detail: {
+        version: input.version,
+        gitSha: input.gitSha,
+        ...(input.repoDir === undefined ? {} : { callerWorkingCopy: true }),
+      },
       ...(input.correlationId === undefined ? {} : { correlationId: input.correlationId }),
     },
     async () => {
@@ -96,6 +140,10 @@ export async function requestDeploy(
       // Vor dem Anlegen des Deployments, damit kein Versuch ohne Quelle
       // im Register steht.
       requireCodeStorage(ctx);
+      // Danach der Aufruf selbst: Arbeitskopie, Version, voller Hash. Auch
+      // das vor dem Anlegen, damit ein unbrauchbarer Aufruf keinen Versuch
+      // hinterlaesst.
+      const gitSha = validateDeployInput(ctx, input);
 
       const existing = await ctx.deployments.listByApp(app.id);
       if (existing.some((d) => d.version === input.version && d.status === 'live')) {
@@ -105,7 +153,7 @@ export async function requestDeploy(
       let deployment = await ctx.deployments.create({
         appId: app.id,
         version: input.version,
-        gitSha: input.gitSha,
+        gitSha,
         requestedBy: `${input.actor.kind}:${input.actor.id}`,
       });
       deployment = await ctx.deployments.patch(deployment.id, { status: 'reviewing' });
@@ -119,16 +167,22 @@ export async function requestDeploy(
       let checkout: RepositoryCheckout | null = null;
       if (input.repoDir === undefined) {
         try {
-          checkout = await ctx.repositories.checkout({
-            gitUrl: app.source.git,
-            gitSha: input.gitSha,
-          });
+          checkout = await ctx.repositories.checkout({ gitUrl: app.source.git, gitSha });
         } catch (cause) {
           await ctx.deployments.patch(deployment.id, { status: 'failed' });
+          // Die Antwort des Anbieters bleibt im Audit-Log; der Aufrufer
+          // bekommt einen Satz ohne fremden Text.
+          await record(ctx, {
+            actor: input.actor,
+            action: 'repository_checkout',
+            resource: { kind: 'app', id: app.id },
+            outcome: 'error',
+            reason: causeMessage(cause),
+            detail: { deploymentId: deployment.id, gitSha },
+            ...(input.correlationId === undefined ? {} : { correlationId: input.correlationId }),
+          });
           throw new ConflictError(
-            `commit ${input.gitSha} could not be fetched: ${
-              cause instanceof Error ? cause.message : String(cause)
-            }`,
+            `commit ${gitSha} could not be fetched from the app repo: is it pushed? Details are in the audit log.`,
           );
         }
       }
@@ -139,7 +193,7 @@ export async function requestDeploy(
           appId: app.id,
           deploymentId: deployment.id,
           version: input.version,
-          gitSha: input.gitSha,
+          gitSha,
           repoDir: checkout?.dir ?? input.repoDir ?? '',
           manifest,
           uiActions: input.uiActions ?? [],
@@ -172,7 +226,7 @@ export async function requestDeploy(
       // laufende Fassung bleibt live.
       let backendRef: string;
       try {
-        backendRef = await ensureBackendApp(ctx, app, existing);
+        backendRef = await ensureBackendApp(ctx, app, existing, deployment.id);
         // Postgres-Erweiterungen (ADR 0025): vor dem Start, bei jedem Deploy,
         // aus dem Manifest dieses Deploys. Mit Bedarf USAGE auf `extensions`,
         // ohne Bedarf keines. Fehlt die Erweiterung, startet nichts.
@@ -184,7 +238,26 @@ export async function requestDeploy(
         await ctx.deployments.patch(deployment.id, { status: 'failed' });
         throw cause;
       }
-      const result = await ctx.backend.deploy({ backendRef, gitSha: input.gitSha });
+      let result;
+      try {
+        result = await ctx.backend.deploy({ backendRef, gitSha });
+      } catch (cause) {
+        // Ohne diesen Zweig bliebe der Versuch fuer immer `deploying`.
+        await ctx.deployments.patch(deployment.id, { status: 'failed', backendRef });
+        await record(ctx, {
+          actor: input.actor,
+          action: 'backend_deploy',
+          resource: { kind: 'app', id: app.id },
+          outcome: 'error',
+          reason: causeMessage(cause),
+          detail: { deploymentId: deployment.id, gitSha },
+          ...(input.correlationId === undefined ? {} : { correlationId: input.correlationId }),
+        });
+        if (cause instanceof DomainError) throw cause;
+        throw new ConflictError(
+          'the deploy backend did not start the deploy. The running version stays live; details are in the audit log.',
+        );
+      }
 
       // Der zweite Lauf des Konfigurations-Lints, und der einzige, der etwas
       // messen kann: Liegt unsere Datei so auf dem Host, wie wir sie
@@ -555,8 +628,23 @@ async function ensureBackendApp(
   ctx: DomainContext,
   app: App,
   existing: readonly Deployment[],
+  deploymentId: string,
 ): Promise<string> {
   const known = existing.find((d) => d.backendRef !== null)?.backendRef;
+  // Die Referenz steht schon, aber unter ihr ist nie etwas gestartet: Ein
+  // frueherer Versuch scheiterte zwischen Anlegen und Start (Env, Gateway).
+  // Dann wird die Env vollstaendig gesetzt, mit frischer DSN — wie beim
+  // Anlegen, und genauso unschaedlich, weil die App noch nicht laeuft.
+  if (
+    known !== undefined &&
+    known !== null &&
+    !existing.some((d) => d.backendRef === known && d.deployedAt !== null)
+  ) {
+    await ctx.deployments.patch(deploymentId, { backendRef: known });
+    await ctx.backend.setEnv(known, appEnvironment(ctx, app, await freshDsn(ctx, app)));
+    await publishGatewayConfig(ctx);
+    return known;
+  }
   if (known !== undefined && known !== null) {
     // Die Env einer bestehenden App nachziehen (ADR 0020): Neue Schluessel der
     // Plattform, etwa OPENAPPS_CALL_SECRET, kaemen sonst nie an. Ohne
@@ -587,6 +675,9 @@ async function ensureBackendApp(
     networkAlias: gatewayAliasFor(app.name),
     port: appContainerPort(app),
   });
+  // Sofort festhalten: Scheitert danach Env oder Gateway, findet der naechste
+  // Versuch die Referenz und legt keine zweite App im Backend an.
+  await ctx.deployments.patch(deploymentId, { backendRef: created.backendRef });
 
   // Reihenfolge: erst Env, dann die Gateway-Konfiguration, dann (beim
   // Aufrufer) der Deploy. Die App startet nie, ohne ihre Env zu haben, und

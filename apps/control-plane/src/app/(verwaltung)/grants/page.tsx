@@ -11,6 +11,7 @@ import { can, listGrants } from '../../../domain';
 import type { Grant } from '../../../domain/types';
 import { currentActorOrNull } from '../../../lib/actor';
 import { domainContext } from '../../../lib/runtime';
+import { publicErrorMessage } from '../../../lib/http';
 import { PageHeader } from '../page-header';
 
 export const dynamic = 'force-dynamic';
@@ -70,7 +71,7 @@ export default async function GrantsPage() {
       all ? { actor } : { actor, subject: { kind: actor.kind, id: actor.id } },
     );
   } catch (error) {
-    failure = error instanceof Error ? error.message : 'unknown error';
+    failure = publicErrorMessage(error, 'page:grants');
   }
 
   return (

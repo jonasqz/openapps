@@ -1,3 +1,4 @@
+import { APP_NAME_PATTERN } from '@openapps/app-manifest/names';
 import { callAppTool } from './app-call.js';
 import { SdkError } from './errors.js';
 import { createOutbox, type Outbox, type OutboxLogger, type OutboxQuery } from './outbox.js';
@@ -98,7 +99,7 @@ const EMAIL = /^[^@\s,:;<>"]+@[^@\s,:;<>"]+$/;
 const USER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const GROUP_NAME = /^[a-z][a-z0-9-]{1,38}[a-z0-9]$/;
 const AGENT_NAME = /^[a-z][a-z0-9-]{1,62}$/;
-const APP_NAME = /^[a-z][a-z0-9-]{1,38}[a-z0-9]$/;
+const APP_NAME = APP_NAME_PATTERN;
 
 /**
  * Prueft eine Empfaenger- oder Ausloeser-Angabe und bringt sie in die feste

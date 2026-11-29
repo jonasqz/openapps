@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { notFound } from 'next/navigation';
 import { ToolNotFoundError } from '@openapps/sdk';
 import { ErrorState } from '@openapps/ui';
@@ -11,6 +12,9 @@ export const dynamic = 'force-dynamic';
 
 /** Deal bearbeiten. Tool: `deals.update` (die Stage nicht, die hat ihr eigenes Tool). */
 export default async function EditDealPage({ params }: { params: Promise<{ id: string }> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const parsed = uuid.safeParse((await params).id);
   if (!parsed.success) notFound();
 

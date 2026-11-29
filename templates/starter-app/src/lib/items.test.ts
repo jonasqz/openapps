@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ItemInput } from './items';
+import { escapeLike, ItemInput } from './items';
 
 /**
  * Das Muster für Tests in einer App: prüfe die Validierung und die Grenzen,
@@ -29,5 +29,14 @@ describe('ItemInput', () => {
     for (const input of [{}, { title: 42 }, { title: null }, null, 'Quote']) {
       expect(ItemInput.safeParse(input).success).toBe(false);
     }
+  });
+});
+
+describe('escapeLike', () => {
+  it('maskiert die Platzhalter, damit der Suchtext woertlich gilt', () => {
+    expect(escapeLike('100%')).toBe('100\\%');
+    expect(escapeLike('a_b')).toBe('a\\_b');
+    expect(escapeLike('C:\\temp')).toBe('C:\\\\temp');
+    expect(escapeLike('plain')).toBe('plain');
   });
 });

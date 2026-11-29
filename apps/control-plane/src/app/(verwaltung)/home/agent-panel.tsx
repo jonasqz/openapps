@@ -80,9 +80,12 @@ function SummaryCard(): JSX.Element {
     setLoading(true);
     setError(undefined);
     try {
+      // JSON als Typ, auch ohne Rumpf: Schreibende Routen mit Session nehmen
+      // nichts anderes an (`withSessionWriteGuard`, CSRF).
       const response = await fetch('/api/inbox/summary', {
         method: 'POST',
-        headers: { accept: 'application/json' },
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: '{}',
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok || typeof payload !== 'object' || payload === null) {

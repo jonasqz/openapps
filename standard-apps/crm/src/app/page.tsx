@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import type { ReactNode } from 'react';
 import { Card, CardBody, CardHeader, ErrorState, PageHeader, Stat, StatGroup, Table } from '@openapps/ui';
 import { ButtonLink, TextLink } from '@/components/links';
@@ -32,6 +33,9 @@ interface StageRow {
  * Jeder Block laedt fuer sich: faellt einer aus, zeigen die anderen weiter.
  */
 export default async function OverviewPage() {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const [summary, overdue, upcoming, activities] = await Promise.all([
     settle<PipelineSummary>('pipeline', pipelineSummary()),
     settle<NextStep[]>('overdue steps', listNextSteps({ status: 'overdue', limit: 200 })),

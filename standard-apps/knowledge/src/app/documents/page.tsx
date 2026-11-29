@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import type { ReactNode } from 'react';
 import { PageHeader, Table } from '@openapps/ui';
 import { SourceLink } from '@/components/SourceLink';
@@ -45,6 +46,9 @@ const toRow = (document: DocumentSummary, viewer: Viewer): DocumentRow => ({
 });
 
 export default async function DocumentsPage() {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const viewer = await currentViewer();
   let documents: DocumentSummary[] = [];
   let failed = false;

@@ -61,6 +61,30 @@ export const FORWARD_AUTH_MIDDLEWARE = 'openapps-forward-auth';
  */
 export const ROUTER_MIDDLEWARES = [STRIP_IDENTITY_MIDDLEWARE, FORWARD_AUTH_MIDDLEWARE] as const;
 
+/**
+ * Request-Header, die die Forward-Auth **ersetzt**, statt sie nur zu setzen:
+ * Traefik loescht jeden Namen aus `authResponseHeaders` aus der Anfrage an
+ * den Dienst und uebernimmt ihn nur, wenn die Antwort der Auth ihn traegt
+ * (`forwardAuth`, Traefik v3: `req.Header.Del` vor dem Kopieren).
+ *
+ * `Cookie` steht hier, damit das Session-Cookie der Control Plane nie in
+ * einem App-Container ankommt. Die Reihenfolge ist der Punkt: Die Auth
+ * bekommt die Anfrage **mit** Cookie (sie braucht die Session), entfernt wird
+ * er erst danach, auf dem Weg zum Dienst. Ein eigener Headers-Middleware
+ * hinter der Auth taete dasselbe, wuerde aber die Kette aus genau zwei
+ * Gliedern brechen, die der Startup-Check und `traefik-guard.py` pruefen.
+ *
+ * Fuer die Control Plane selbst (eigener Host, `/_platform/…`) gibt die
+ * Forward-Auth den Cookie unveraendert zurueck — dort liest der Dienst die
+ * Session selbst (`app/api/authz/forward/route.ts`). Fuer Apps gibt sie ihn
+ * nie zurueck. Apps brauchen kein Cookie: Wer ruft, steht in den signierten
+ * `X-Auth-*` (ADR 0004).
+ *
+ * Nicht in der Strip-Middleware: Die laeuft **vor** der Auth und naehme ihr
+ * die Session.
+ */
+export const FORWARD_AUTH_REPLACED_HEADERS = ['Cookie'] as const;
+
 /** Der Router, der alles Unbekannte auf der gemeinsamen Domain abfaengt. */
 export const CATCH_ALL_ROUTER = 'openapps-catch-all';
 
@@ -262,6 +286,23 @@ function guardedRouter(parts: {
   };
 }
 
+/**
+ * Die Regel eines App-Routers: genau der Pfad der App oder alles darunter,
+ * mit Segmentgrenze. Ein nacktes ``PathPrefix(`/crm`)`` traefe auch
+ * `/crm-next` — ohne eigenen Router dieser App landete der Aufruf im
+ * Container von `crm`.
+ *
+ * Das ``PathPrefix(`/crm`)`` vorne bleibt stehen, obwohl die Klammer es
+ * schon abdeckt: Der Review-Gate-Schritt `gateway-config` sucht genau diese
+ * Zeichenkette in der Regel. Die Klammer ist die eigentliche Grenze.
+ */
+export function appRouterRule(domain: string, appPath: string): string {
+  return (
+    `Host(\`${domain}\`) && PathPrefix(\`${appPath}\`) && ` +
+    `(Path(\`${appPath}\`) || PathPrefix(\`${appPath}/\`))`
+  );
+}
+
 function service(url: string, passHostHeader = true): GatewayService {
   return { loadBalancer: { servers: [{ url }], passHostHeader } };
 }
@@ -348,7 +389,7 @@ export function buildGatewayConfig(input: GatewayConfigInput): GatewayDynamicCon
     }
     const alias = app.networkAlias ?? gatewayAliasFor(app.appName);
     routers[name] = guardedRouter({
-      rule: `Host(\`${domain}\`) && PathPrefix(\`${appPathFor(app.appName)}\`)`,
+      rule: appRouterRule(domain, appPathFor(app.appName)),
       entryPoint,
       service: name,
       certResolver,
@@ -411,8 +452,15 @@ export function buildGatewayConfig(input: GatewayConfigInput): GatewayDynamicCon
         [FORWARD_AUTH_MIDDLEWARE]: {
           forwardAuth: {
             address: forwardAuthAddress,
-            authResponseHeaders: GATEWAY_RESPONSE_HEADERS.map(canonicalHeaderName),
-            trustForwardHeader: true,
+            authResponseHeaders: forwardAuthResponseHeaders(),
+            // Traefik ist in beiden Aufbauten (infra/betrieb hinter Coolifys
+            // Proxy, infra/lokal) selbst die Kante, `forwardedHeaders` am
+            // Entrypoint ist leer (Startup-Check). Dann setzt Traefik
+            // X-Forwarded-Host, -Uri und -Method aus der echten Anfrage; ein
+            // `true` hier wuerde nur Werte von davor glauben, und davor ist
+            // niemand. `false` haelt das so, auch wenn spaeter jemand
+            // `forwardedHeaders` oeffnet.
+            trustForwardHeader: false,
             // Der Rumpf geht nicht an die Auth. Sie entscheidet ueber Host,
             // Pfad und Session, nicht ueber Nutzdaten.
             forwardBody: false,
@@ -422,6 +470,11 @@ export function buildGatewayConfig(input: GatewayConfigInput): GatewayDynamicCon
       services,
     },
   };
+}
+
+/** Was die Forward-Auth in die Anfrage an den Dienst schreibt (oder dort loescht). */
+function forwardAuthResponseHeaders(): readonly string[] {
+  return [...GATEWAY_RESPONSE_HEADERS.map(canonicalHeaderName), ...FORWARD_AUTH_REPLACED_HEADERS];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -513,6 +566,14 @@ export function gatewayConfigProblems(config: GatewayDynamicConfig): readonly st
         );
       }
     }
+    for (const header of FORWARD_AUTH_REPLACED_HEADERS) {
+      if (strip.headers.customRequestHeaders[header] !== undefined) {
+        problems.push(
+          `"${STRIP_IDENTITY_MIDDLEWARE}" touches the header ${header} before forward auth: ` +
+            'forward auth could no longer read the session',
+        );
+      }
+    }
   }
 
   const auth = middlewares[FORWARD_AUTH_MIDDLEWARE];
@@ -524,10 +585,22 @@ export function gatewayConfigProblems(config: GatewayDynamicConfig): readonly st
         `forward auth points to "${auth.forwardAuth.address}", which is not an address`,
       );
     }
-    const expected = GATEWAY_RESPONSE_HEADERS.map(canonicalHeaderName);
+    if (auth.forwardAuth.trustForwardHeader) {
+      problems.push(
+        'forward auth trusts incoming X-Forwarded-* headers (trustForwardHeader): ' +
+          'Traefik is the edge, nothing in front of it may decide host or path',
+      );
+    }
+    const expected = forwardAuthResponseHeaders();
     const missing = expected.filter((name) => !auth.forwardAuth.authResponseHeaders.includes(name));
     if (missing.length > 0) {
       problems.push(`forward auth does not pass on the headers [${missing.join(', ')}]`);
+      if (FORWARD_AUTH_REPLACED_HEADERS.some((header) => missing.includes(header))) {
+        problems.push(
+          'forward auth does not replace the Cookie header: ' +
+            'the session cookie of the control plane would reach the apps',
+        );
+      }
     }
     const extra = auth.forwardAuth.authResponseHeaders.filter((name) => !expected.includes(name));
     if (extra.length > 0) {

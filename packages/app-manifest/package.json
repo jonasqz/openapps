@@ -13,6 +13,10 @@
       "types": "./dist/refs.d.ts",
       "import": "./dist/refs.js"
     },
+    "./names": {
+      "types": "./dist/names.d.ts",
+      "import": "./dist/names.js"
+    },
     "./app.schema.json": "./schema/app.schema.json"
   },
   "files": [

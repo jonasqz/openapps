@@ -5,7 +5,10 @@ platform. The plugin contains four things:
 
 - **the connection to the platform MCP.** The address comes from
   `OPENAPPS_MCP_URL` (the default is the local stack,
-  `http://localhost:8080/mcp`), the token from `OPENAPPS_TOKEN`.
+  `http://localhost:8080/mcp`), the token from `OPENAPPS_TOKEN`. The plugin
+  sends your token as a bearer header to whatever address `OPENAPPS_MCP_URL`
+  names, over plain `http` too; it cannot check the address for you. Use an
+  `https://` address for anything other than `localhost`.
 - **the skill `build-platform-app`** with the rules of the platform.
 - **four commands:** `/openapps:new-app`, `/openapps:change-app`,
   `/openapps:status` and `/openapps:sync`.
@@ -42,6 +45,12 @@ On a server, add the address:
 export OPENAPPS_MCP_URL="https://<control-plane>/mcp"
 ```
 
+Always use `https://` here. The MCP connection sends `OPENAPPS_TOKEN` to this
+address as it is, so an `http://` address on a network puts your token on the
+wire in clear text, and a wrong host receives it. Only the git credential
+helper refuses `http` for hosts other than `localhost`; the MCP connection
+does not.
+
 Then start `claude` and check with `/openapps:status` what your access allows.
 
 ## Push app repos
@@ -63,18 +72,25 @@ Put the helper on your `PATH` once, for example:
 ln -s "<path to the plugin>/bin/git-credential-openapps" ~/.local/bin/
 ```
 
-Then the MCP tool `get_repo_access` gives the clone URL and the lines for one
-app. They only change the config of that repo:
+Then the MCP tool `get_repo_access` gives the clone URL, the host of the repo
+and the lines for one app. They only change the config of that repo, and only
+for that host (here `github.com`):
 
 ```bash
-git -c credential.helper= -c 'credential.helper=openapps crm' clone <cloneUrl>
+git -c 'credential.https://github.com.helper=' -c 'credential.https://github.com.helper=openapps crm' clone <cloneUrl>
 cd crm
-git config --local credential.helper ''
-git config --local --add credential.helper 'openapps crm'
+git config --local 'credential.https://github.com.helper' ''
+git config --local --add 'credential.https://github.com.helper' 'openapps crm'
 ```
 
-The empty `credential.helper` first keeps other helpers (such as the macOS
-keychain) from storing the short-lived token. If the platform has no GitHub
+The empty value first keeps other helpers (such as the macOS keychain) from
+storing the short-lived token. Scoping the helper to the host means git never
+asks it for a submodule or remote elsewhere. The helper checks this itself as
+well: the platform names the host of the app repo with each token, and if git
+asks for a different host, the helper answers nothing and the token goes
+nowhere. Clones set up with the older, unscoped lines
+(`credential.helper 'openapps <app>'`) keep working, but set them up again
+with the scoped lines. If the platform has no GitHub
 App set up yet, `get_repo_access` says so in `writeAccess`; locally, apps are
 folders and need no push.
 
@@ -95,13 +111,13 @@ transcripts never go to the platform.
 The command needs these grants for the agent access, and skips any part
 whose grant is missing:
 
-| What            | Grant                                                                                                                            |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| What            | Grant                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Search          | `read` on each app, and `execute` on its search tool: `tasks.search`, `crm.search`, `wiki.pages.search`, `knowledge.documents.search` |
-| Open references | `execute` on each app's resolver tool: `tasks.tasks.resolve`, `wiki.pages.resolve`, `crm.crm.resolve`                            |
-| Team memory     | `execute` on tool `platform.recall` and `platform.remember`                                                                      |
-| Tasks           | `execute` on tool `tasks.tasks.create`                                                                                           |
-| Decision pages  | `execute` on tools `wiki.pages.create` and `wiki.pages.update`                                                                   |
+| Open references | `execute` on each app's resolver tool: `tasks.tasks.resolve`, `wiki.pages.resolve`, `crm.crm.resolve`                                 |
+| Team memory     | `execute` on tool `platform.recall` and `platform.remember`                                                                           |
+| Tasks           | `execute` on tool `tasks.tasks.create`                                                                                                |
+| Decision pages  | `execute` on tools `wiki.pages.create` and `wiki.pages.update`                                                                        |
 
 Without the search tool grant an app is skipped silently: `search` then
 answers with an empty `searched` list. Without a resolver grant a reference

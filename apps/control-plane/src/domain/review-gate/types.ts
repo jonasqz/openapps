@@ -177,6 +177,13 @@ export interface ScannerOutput {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr?: string;
+  /**
+   * Der Lauf hat kein verwertbares Ergebnis: Zeitgrenze, Abbruch durch ein
+   * Signal, nicht startbar oder eine Konfiguration aus dem geprueften Repo,
+   * die den Scanner zum Schweigen bringen koennte. Steht hier etwas, blockiert
+   * der Schritt — unabhaengig von `exitCode` und `stdout`.
+   */
+  readonly failure?: string;
 }
 
 /** Der Claude-Report. Advisory, immer. */

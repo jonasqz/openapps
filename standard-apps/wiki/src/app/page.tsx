@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { listPages, searchPages } from '@/lib/pages';
 import { formatDateTime } from '@/lib/format';
 import { LIMITS, Tag } from '@/lib/schemas';
@@ -24,6 +25,9 @@ export default async function WikiHome({
 }: {
   searchParams: Promise<SearchParams>;
 }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const params = await searchParams;
   const q = first(params.q).trim().slice(0, LIMITS.queryMax);
   const parsedTag = Tag.safeParse(first(params.tag));

@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { PageHeader } from '@openapps/ui';
 import { ButtonLink } from '@/components/links';
 import { PipelineBoard, type BoardColumn, type BoardDeal } from '@/components/PipelineBoard';
@@ -37,6 +38,9 @@ const byClosedDesc = (a: Deal, b: Deal): number => (b.closedAt ?? '').localeComp
  * closed) und `pipeline.summary`; verschoben wird mit `deals.update_stage`.
  */
 export default async function PipelinePage() {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   let summary: PipelineSummary | null = null;
   let deals: Deal[] = [];
   try {

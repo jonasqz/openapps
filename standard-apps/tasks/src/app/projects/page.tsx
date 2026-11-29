@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { PageHeader, Table } from '@openapps/ui';
 import type { ReactNode } from 'react';
 import { ButtonLink, TextLink } from '@/components/links';
@@ -36,6 +37,9 @@ const toRow = (project: Project): ProjectRow => ({
 });
 
 export default async function ProjectsPage() {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   let projects: Project[] = [];
   let failed = false;
   try {

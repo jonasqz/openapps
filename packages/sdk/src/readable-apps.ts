@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { APP_NAME_PATTERN } from '@openapps/app-manifest/names';
 import {
   getUser,
   ISSUED_AT_HEADER,
@@ -51,8 +52,8 @@ export const READABLE_APPS_MAX = 1000;
 /** Hoechstlaenge des Header-Werts in Zeichen; groessere Werte werden nicht dekodiert. */
 export const READABLE_APPS_MAX_HEADER_LENGTH = 64 * 1024;
 
-/** Wie App-Namen der Control Plane, mit etwas Luft nach oben. */
-const APP_NAME = /^[a-z][a-z0-9-]{0,63}$/;
+/** Die eine Regel fuer App-Namen (`@openapps/app-manifest/names`). */
+const APP_NAME = APP_NAME_PATTERN;
 
 export interface ReadableAppsSignatureInput {
   readonly secret: string;
@@ -73,9 +74,26 @@ export function encodeReadableApps(apps: readonly string[]): string {
 
 /**
  * Der Header-Wert zurueck zur Liste, mit strenger Formpruefung. `null`, wenn
- * er kein base64url ist, kein JSON, oder ein Eintrag kein App-Name ist. Prueft
- * **keine** Signatur — dafuer ist `getReadableApps` da. Doppelte Namen fallen
- * weg, die Reihenfolge bleibt.
+ * er kein base64url ist, kein JSON, die Huelle nicht stimmt oder ein Eintrag
+ * keine Zeichenkette ist. Prueft **keine** Signatur — dafuer ist
+ * `getReadableApps` da. Doppelte Namen fallen weg, die Reihenfolge bleibt.
+ *
+ * Eine Zeichenkette, die kein App-Name ist, faellt einzeln weg, statt die
+ * ganze Liste zu kosten. Default-Deny bleibt dabei erhalten:
+ *
+ * - Die Liste nennt nur Apps, die der Aufrufer lesen darf. Ein Eintrag
+ *   weniger heisst hoechstens, dass er eine App nicht sieht, die er sehen
+ *   duerfte — nie, dass er eine sieht, die nicht darin steht.
+ * - Ein verworfener Eintrag kann keiner gueltigen App entsprechen: Die
+ *   Inhalte, die eine App einer Quell-App zuordnet, tragen einen gueltigen
+ *   App-Namen, und der ist nie gleich einem ungueltigen.
+ * - Eine veraenderte Liste scheitert schon an der Signatur in
+ *   `getReadableApps`, bevor diese Funktion laeuft. Verworfen wird hier also
+ *   nur, was die Plattform selbst signiert hat (etwa ein Name nach einer
+ *   aelteren, weiteren Regel), und das soll den Rest nicht unlesbar machen.
+ *
+ * Kaputte Form (falscher Typ, falsche Version) bleibt `null`: Dann ist
+ * unklar, was die Liste ueberhaupt bedeutet.
  */
 export function decodeReadableApps(value: string): readonly string[] | null {
   if (value.length === 0 || value.length > READABLE_APPS_MAX_HEADER_LENGTH) return null;
@@ -93,8 +111,8 @@ export function decodeReadableApps(value: string): readonly string[] | null {
   const seen = new Set<string>();
   const apps: string[] = [];
   for (const entry of record.apps as unknown[]) {
-    if (typeof entry !== 'string' || !APP_NAME.test(entry)) return null;
-    if (seen.has(entry)) continue;
+    if (typeof entry !== 'string') return null;
+    if (!APP_NAME.test(entry) || seen.has(entry)) continue;
     seen.add(entry);
     apps.push(entry);
   }

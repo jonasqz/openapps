@@ -5,6 +5,7 @@
 
 import { handleListAgentRuns, handleStartAgentRun } from '../../../lib/agents-http';
 import { readEnv } from '../../../lib/env';
+import { withSessionWriteGuard } from '../../../lib/http';
 import { domainContext } from '../../../lib/runtime';
 
 export const dynamic = 'force-dynamic';
@@ -14,8 +15,9 @@ export async function GET(request: Request): Promise<Response> {
   return handleListAgentRuns(domainContext(), request);
 }
 
-export async function POST(request: Request): Promise<Response> {
-  return handleStartAgentRun(domainContext(), request, {
-    controlPlaneHost: readEnv().controlPlaneHost,
-  });
-}
+export const POST = withSessionWriteGuard(
+  async (request: Request): Promise<Response> =>
+    handleStartAgentRun(domainContext(), request, {
+      controlPlaneHost: readEnv().controlPlaneHost,
+    }),
+);

@@ -9,7 +9,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { createApp, listApps } from '../src/domain';
-import { PermissionDeniedError } from '../src/domain/errors';
+import { ConflictError, PermissionDeniedError, ValidationError } from '../src/domain/errors';
+import type { DomainContext } from '../src/domain';
 import { admin, createHarness, gitSource, manifest, seedBootstrapGrants } from './helpers';
 
 describe('create_app legt das Repo aus dem Starter-Template an', () => {
@@ -61,7 +62,7 @@ describe('create_app legt das Repo aus dem Starter-Template an', () => {
     // Versuch endete in „gibt es schon".
     const harness = await setup();
     const failing = {
-      ...harness.ctx,
+      ...owning(harness),
       provisioner: {
         ...harness.ctx.provisioner,
         provision: () => Promise.reject(new Error('Postgres not reachable')),
@@ -78,7 +79,7 @@ describe('create_app legt das Repo aus dem Starter-Template an', () => {
     ).rejects.toThrow('Postgres not reachable');
     expect(await harness.ctx.apps.findByName('projektliste')).toBeNull();
 
-    const app = await createApp(harness.ctx, {
+    const app = await createApp(owning(harness), {
       actor: admin,
       name: 'projektliste',
       manifest: manifest('projektliste'),
@@ -115,7 +116,7 @@ describe('create_app legt das Repo aus dem Starter-Template an', () => {
   it('legt kein Repo an, wenn eine Quelle mitgegeben wird', async () => {
     const harness = await setup();
 
-    const app = await createApp(harness.ctx, {
+    const app = await createApp(owning(harness), {
       actor: admin,
       name: 'vorhanden',
       manifest: manifest('vorhanden'),
@@ -159,6 +160,114 @@ describe('create_app legt das Repo aus dem Starter-Template an', () => {
     ).toHaveLength(0);
   });
 });
+
+describe('create_app mit eigener Quelle', () => {
+  it('weist eine Quelle ab, die der Repo-Anschluss nicht als seine erkennt', async () => {
+    const harness = await setup();
+    const ctx: DomainContext = {
+      ...harness.ctx,
+      repositories: { ...harness.repositories, ownsRepository: () => false },
+    };
+    await expect(
+      createApp(ctx, {
+        actor: admin,
+        name: 'fremd',
+        manifest: manifest('fremd'),
+        source: { git: 'https://evil.example/other/repo.git', tag: 'v1.0.0' },
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(await harness.ctx.apps.findByName('fremd')).toBeNull();
+    expect(harness.provisioner.provisioned).toEqual([]);
+  });
+
+  it('Default-Deny: ohne Pruefung im Anschluss gibt es keine eigene Quelle', async () => {
+    const harness = await setup();
+    // Das Double kennt `ownsRepository` nicht.
+    expect(harness.repositories.ownsRepository).toBeUndefined();
+    await expect(
+      createApp(harness.ctx, {
+        actor: admin,
+        name: 'ohne',
+        manifest: manifest('ohne'),
+        source: gitSource('ohne'),
+      }),
+    ).rejects.toThrow(/code storage/);
+    expect(harness.provisioner.provisioned).toEqual([]);
+  });
+
+  it('weist ein Repo ab, das schon fuer eine andere App registriert ist, auch in anderer Schreibweise', async () => {
+    const harness = await setup();
+    const ctx = owning(harness);
+    await createApp(ctx, {
+      actor: admin,
+      name: 'erste',
+      manifest: manifest('erste'),
+      source: { git: 'https://example.invalid/acme/shared.git', tag: 'v1.0.0' },
+    });
+
+    for (const git of [
+      'https://example.invalid/acme/shared.git',
+      'https://EXAMPLE.invalid/acme/shared',
+      'git@example.invalid:acme/shared.git',
+    ]) {
+      await expect(
+        createApp(ctx, {
+          actor: admin,
+          name: 'zweite',
+          manifest: manifest('zweite'),
+          source: { git, tag: 'v1.0.0' },
+        }),
+      ).rejects.toBeInstanceOf(ConflictError);
+    }
+    expect(await harness.ctx.apps.findByName('zweite')).toBeNull();
+  });
+
+  it('weist eine Quelle ab, die nicht dem Schema entspricht', async () => {
+    const harness = await setup();
+    await expect(
+      createApp(owning(harness), {
+        actor: admin,
+        name: 'kaputt',
+        manifest: manifest('kaputt'),
+        source: { git: 'file:///etc', tag: 'v1.0.0' },
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+describe('create_app prueft das Manifest', () => {
+  it('weist ein ungueltiges Manifest ab, bevor ein Repo entsteht', async () => {
+    const harness = await setup();
+    await expect(
+      createApp(harness.ctx, {
+        actor: admin,
+        name: 'schief',
+        manifest: { ...manifest('schief'), version: 'latest' },
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(harness.repositories.created).toEqual([]);
+    expect(harness.provisioner.provisioned).toEqual([]);
+  });
+
+  it('prueft die Quelle im Manifest nicht, wenn die Plattform das Repo anlegt', async () => {
+    const harness = await setup();
+    const app = await createApp(harness.ctx, {
+      actor: admin,
+      name: 'ersetzt',
+      manifest: { ...manifest('ersetzt'), source: { git: 'not a url', tag: '' } },
+    });
+    // Ersetzt durch das angelegte Repo.
+    expect(app.manifest.source.git).toBe('https://git.test/openapps/ersetzt.git');
+  });
+});
+
+/** Ein Repo-Anschluss, der jede Quelle als seine erkennt — fuer die Faelle mit eigener Quelle. */
+function owning(harness: Awaited<ReturnType<typeof setup>>): DomainContext {
+  return {
+    ...harness.ctx,
+    repositories: { ...harness.repositories, ownsRepository: () => true },
+  };
+}
 
 async function setup(options?: { repositoryFailsWith?: string }) {
   const harness = createHarness(

@@ -1,7 +1,7 @@
-import { ErrorState, PageHeader, Stat, StatGroup } from '@openapps/ui';
+import { requireUser } from '@openapps/sdk/next';
+import { PageHeader, Stat, StatGroup } from '@openapps/ui';
 import { ButtonLink } from '@/components/links';
 import { TaskTable } from '@/components/TaskTable';
-import { currentUser } from '@/lib/me';
 import { toRowData } from '@/lib/rows';
 import { listTasks, type Task } from '@/lib/tasks';
 
@@ -19,18 +19,9 @@ export const dynamic = 'force-dynamic';
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 export default async function MyTasksPage() {
-  const user = await currentUser();
-  if (user === null) {
-    return (
-      <>
-        <PageHeader eyebrow="Tasks" title="My tasks" />
-        <ErrorState
-          title="You are not signed in"
-          description="This page shows the tasks assigned to you, and the request did not come through the platform sign-in. Reload the page."
-        />
-      </>
-    );
-  }
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  const user = await requireUser();
 
   let tasks: Task[] = [];
   let failed = false;

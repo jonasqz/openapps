@@ -170,7 +170,23 @@ describe.skipIf(!enabled)('Knowledge against Postgres', () => {
 
   it('documents.delete loescht kein Dokument einer Quell-App', async () => {
     const wiki = await upsert({ key: 'p1', title: 'Seite', content: 'Text' });
-    await expect(deleteDocument(wiki.id)).rejects.toBeInstanceOf(ToolInputError);
+    await expect(deleteDocument(wiki.id, WIKI_ONLY)).rejects.toBeInstanceOf(ToolInputError);
+    expect(await listDocuments({}, WIKI_ONLY)).toHaveLength(1);
+  });
+
+  it('documents.delete verraet ein nicht sichtbares Dokument nicht', async () => {
+    const wiki = await upsert({ key: 'p1', title: 'Seite', content: 'Text' });
+    // Wer Wiki nicht lesen darf, bekommt dieselbe Antwort wie fuer eine
+    // unbekannte Id, ohne den Namen der Quell-App.
+    for (const visibility of [OWN_DOCUMENTS_ONLY, { readableApps: ['crm'] }]) {
+      const error = await deleteDocument(wiki.id, visibility).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ToolNotFoundError);
+      expect(String((error as Error).message)).not.toContain('wiki');
+    }
+    const missing = await deleteDocument(wiki.id, OWN_DOCUMENTS_ONLY).catch((caught: unknown) => caught);
+    expect((missing as Error).message).toBe(
+      `Document ${wiki.id} does not exist or has already been deleted`,
+    );
     expect(await listDocuments({}, WIKI_ONLY)).toHaveLength(1);
   });
 

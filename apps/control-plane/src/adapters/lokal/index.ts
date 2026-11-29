@@ -295,6 +295,14 @@ export function createLokalBackend(config: LokalConfig): DeploymentBackend {
 
 export function createLokalRepositoryBackend(config: LokalConfig): RepositoryBackend {
   return {
+    // Lokal laufen Control Plane und Quellen auf demselben Rechner; ein Pfad
+    // als Arbeitskopie ist hier kein Weg an der Ablage vorbei.
+    acceptsCallerWorkingCopy: true,
+
+    ownsRepository(gitUrl: string): boolean {
+      return gitUrl.startsWith(GIT_PREFIX) && APP_NAME.test(gitUrl.slice(GIT_PREFIX.length));
+    },
+
     setup() {
       return {
         connected: true,

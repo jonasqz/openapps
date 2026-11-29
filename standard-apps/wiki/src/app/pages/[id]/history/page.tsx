@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { notFound } from 'next/navigation';
 import { ToolNotFoundError } from '@openapps/sdk';
 import { Badge, Card, CardBody, CardHeader, EmptyState, ErrorState, PageHeader } from '@openapps/ui';
@@ -25,6 +26,9 @@ const CHANGE_TONE = {
 } as const;
 
 export default async function HistoryPage({ params }: { params: Promise<{ id: string }> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const { id } = await params;
   const parsedId = PageId.safeParse(id);
   if (!parsedId.success) notFound();

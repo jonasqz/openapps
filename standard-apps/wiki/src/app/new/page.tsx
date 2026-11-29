@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { ErrorState } from '@openapps/ui';
 import { TextLink } from '@/components/LinkButton';
 import { loadLinkTargets, loadPage } from '@/lib/load';
@@ -11,6 +12,9 @@ export default async function NewPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const params = await searchParams;
   const rawParent = Array.isArray(params.parent) ? params.parent[0] : params.parent;
 

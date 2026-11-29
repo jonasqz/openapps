@@ -86,9 +86,10 @@ export function appBasePath(value: string | undefined = process.env[APP_BASE_PAT
  * aufrufen: `getUser` und `getNavigation` pruefen die Signaturen mit dem
  * Secret der App, das nie in den Browser darf.
  *
- * Wirft nie. Die Leiste ist Anzeige, keine Freigabe — ob die Person die Seite
- * sehen darf, hat die Forward-Auth schon entschieden, und jede Aktion und
- * jeder Route-Handler prueft `getUser` selbst. Ohne gueltige Identitaet zeigt
+ * Wirft nie. Die Leiste ist Anzeige, keine Freigabe: Jede Seite prueft die
+ * Signatur selbst mit `requireUser` (`@openapps/sdk/next`), bevor sie Daten
+ * laedt, und jede Aktion und jeder Route-Handler mit `getUser`. Ohne diese
+ * Pruefung bekaeme ein Aufruf, der am Gateway vorbei kommt, die Daten. Ohne gueltige Identitaet zeigt
  * die Leiste das Skelett, ohne gueltige Navigation nur diese App.
  */
 export function readShell(

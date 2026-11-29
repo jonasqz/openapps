@@ -1,4 +1,5 @@
 import { getNavigation, getReadableApps } from '@openapps/sdk';
+import { requireUser } from '@openapps/sdk/next';
 import { headers } from 'next/headers';
 import type { Visibility } from './visibility';
 
@@ -7,8 +8,11 @@ import type { Visibility } from './visibility';
  * Headern der Plattform: welche Apps er lesen darf (ADR 0020) und, nur zur
  * Anzeige, Titel und Adresse dieser Apps aus der Navigation (ADR 0017).
  *
- * Nur im Server aufrufen. Wirft wegen der Header nie: ohne gueltige Liste
- * nur Dokumente ohne Quell-App, ohne Navigation der App-Name als Titel.
+ * Nur im Server aufrufen. Prueft zuerst die Gateway-Signatur
+ * (`requireUser`) und wirft ohne sie (401): Ohne gepruefte Identitaet gibt es
+ * keinen Betrachter, auch keinen, der nur Dokumente ohne Quell-App sieht.
+ * Mit gueltiger Identitaet, aber ohne gueltige Liste: nur Dokumente ohne
+ * Quell-App; ohne Navigation der App-Name als Titel.
  * `headers()` steht bewusst nicht im try/catch (ADR 0019).
  */
 export interface SourceAppInfo {
@@ -23,6 +27,7 @@ export interface Viewer {
 }
 
 export async function currentViewer(): Promise<Viewer> {
+  await requireUser();
   const requestHeaders = await headers();
   const readableApps = getReadableApps(requestHeaders);
   const nav = getNavigation(requestHeaders);

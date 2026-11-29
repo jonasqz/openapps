@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { ToolNotFoundError } from '@openapps/sdk';
 import { ErrorState } from '@openapps/ui';
 import { ButtonLink, TextLink } from '@/components/links';
@@ -11,6 +12,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Aufgabe bearbeiten. Tool: `tasks.update`, nur mit den geaenderten Feldern. */
 export default async function EditTaskPage({ params }: { params: Promise<{ id: string }> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const { id } = await params;
   let task: Task | null = null;
   let projects: Project[] = [];

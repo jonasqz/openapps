@@ -8,13 +8,44 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import type pg from 'pg';
 import { getPool } from './pool';
 
 const MIGRATIONS_DIR = path.join(process.cwd(), 'migrations');
 
+/**
+ * Schluessel der Advisory-Sperre um den ganzen Lauf. Zwei int4: 0x6f61
+ * ("oa") fuer openapps, 0 fuer die Migrationen (siehe auch `events.ts`).
+ */
+export const MIGRATION_LOCK: readonly [number, number] = [0x6f61, 0];
+
 export async function migrate(): Promise<readonly string[]> {
   const pool = getPool();
-  await pool.query(`
+  // Eine Verbindung fuer den ganzen Lauf: Die Sperre gilt pro Sitzung.
+  // Starten zwei Container gleichzeitig (Rolling Deploy, zwei Repliken),
+  // wartet der zweite hier, bis der erste fertig ist, und liest danach den
+  // neuen Stand von `schema_migrations` — statt dieselbe Migration ein
+  // zweites Mal anzufangen und am Primaerschluessel oder an einem
+  // `CREATE TABLE` zu scheitern.
+  const client = await pool.connect();
+  let locked = false;
+  try {
+    await client.query('SELECT pg_advisory_lock($1, $2)', [...MIGRATION_LOCK]);
+    locked = true;
+    return await applyPending(client);
+  } finally {
+    if (locked) {
+      await client.query('SELECT pg_advisory_unlock($1, $2)', [...MIGRATION_LOCK]).catch(() => {
+        // Schlaegt das Freigeben fehl, ist die Verbindung kaputt; mit dem
+        // Ende der Sitzung faellt die Sperre ohnehin.
+      });
+    }
+    client.release();
+  }
+}
+
+async function applyPending(client: pg.PoolClient): Promise<readonly string[]> {
+  await client.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       name       text        PRIMARY KEY,
       checksum   text        NOT NULL,
@@ -25,7 +56,7 @@ export async function migrate(): Promise<readonly string[]> {
     .filter((f) => f.endsWith('.sql'))
     .sort((a, b) => a.localeCompare(b));
 
-  const { rows } = await pool.query<{ name: string; checksum: string }>(
+  const { rows } = await client.query<{ name: string; checksum: string }>(
     `SELECT name, checksum FROM schema_migrations`,
   );
   const applied = new Map(rows.map((r) => [r.name, r.checksum]));
@@ -48,7 +79,6 @@ export async function migrate(): Promise<readonly string[]> {
       continue;
     }
 
-    const client = await pool.connect();
     try {
       await client.query('BEGIN');
       await client.query(sql);
@@ -59,10 +89,8 @@ export async function migrate(): Promise<readonly string[]> {
       await client.query('COMMIT');
       ran.push(file);
     } catch (error) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => undefined);
       throw new Error(`migration ${file} failed: ${String(error)}`);
-    } finally {
-      client.release();
     }
   }
 

@@ -9,7 +9,14 @@
 
 import { createAgentIdentity, listAgentIdentities } from '../../../domain';
 import { currentActor } from '../../../lib/actor';
-import { errorResponse, jsonResponse, readJson } from '../../../lib/http';
+import {
+  errorResponse,
+  jsonResponse,
+  optionalString,
+  readJsonObject,
+  requiredString,
+  withSessionWriteGuard,
+} from '../../../lib/http';
 import { domainContext } from '../../../lib/runtime';
 
 export async function GET(request: Request): Promise<Response> {
@@ -22,22 +29,16 @@ export async function GET(request: Request): Promise<Response> {
   }
 }
 
-interface CreateAgentBody {
-  readonly name?: string;
-  readonly displayName?: string;
-}
-
-export async function POST(request: Request): Promise<Response> {
+export const POST = withSessionWriteGuard(async (request: Request): Promise<Response> => {
   try {
     const actor = await currentActor(request);
-    const body = await readJson<CreateAgentBody>(request);
-    if (typeof body.name !== 'string') {
-      return jsonResponse({ error: 'validation_failed', message: 'name is required' }, 422);
-    }
+    const body = await readJsonObject(request);
+    const name = requiredString(body, 'name');
+    const displayName = optionalString(body, 'displayName');
     const created = await createAgentIdentity(domainContext(), {
       actor,
-      name: body.name,
-      ...(typeof body.displayName === 'string' ? { displayName: body.displayName } : {}),
+      name,
+      ...(displayName === undefined ? {} : { displayName }),
     });
     const response = jsonResponse(created, 201);
     // Die Antwort traegt ein Secret: kein Zwischenspeicher soll sie behalten.
@@ -46,4 +47,4 @@ export async function POST(request: Request): Promise<Response> {
   } catch (error) {
     return errorResponse(error);
   }
-}
+});

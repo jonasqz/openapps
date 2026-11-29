@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
 import { ToolNotFoundError } from '@openapps/sdk';
@@ -47,6 +48,9 @@ const toContactRow = (contact: Contact): ContactRow => ({
 });
 
 export default async function CompanyPage({ params }: { params: Promise<{ id: string }> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const parsed = uuid.safeParse((await params).id);
   if (!parsed.success) notFound();
 

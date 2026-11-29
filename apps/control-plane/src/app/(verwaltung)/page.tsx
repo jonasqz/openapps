@@ -14,6 +14,7 @@ import { listApps } from '../../domain';
 import type { App } from '../../domain/types';
 import { currentActorOrNull } from '../../lib/actor';
 import { domainContext } from '../../lib/runtime';
+import { publicErrorMessage } from '../../lib/http';
 import { PageHeader } from './page-header';
 
 export const dynamic = 'force-dynamic';
@@ -60,7 +61,7 @@ export default async function AppsPage() {
   try {
     apps = await listApps(domainContext(), { actor });
   } catch (error) {
-    failure = error instanceof Error ? error.message : 'unknown error';
+    failure = publicErrorMessage(error, 'page:apps');
   }
 
   return (

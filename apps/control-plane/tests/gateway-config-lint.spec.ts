@@ -220,8 +220,7 @@ describe('Konfigurations-Lint vor dem Deploy: der Schritt im Review-Gate', () =>
         actor: admin,
         appIdOrName: app.name,
         version: '1.0.0',
-        gitSha: 'abcdef1',
-        repoDir: `/tmp/${APP}`,
+        gitSha: 'abcdef1000000000000000000000000000000000',
         codeFacts: { tables: ['items'], tools: [`${APP}.list`], envVars: [] },
       }),
     ).rejects.toBeInstanceOf(ReviewBlockedError);
@@ -259,8 +258,7 @@ describe('Konfigurations-Lint nach dem Deploy: gemessen, nicht abgeleitet', () =
       actor: admin,
       appIdOrName: app.name,
       version: '1.0.0',
-      gitSha: 'abcdef1',
-      repoDir: `/tmp/${APP}`,
+      gitSha: 'abcdef1000000000000000000000000000000000',
       codeFacts: { tables: ['items'], tools: [`${APP}.list`], envVars: [] },
     });
     return { app, outcome };

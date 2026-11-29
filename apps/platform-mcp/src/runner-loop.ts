@@ -17,6 +17,8 @@ import { createRunToolbox } from './run-toolbox';
 
 export const RUN_CONCURRENCY_DEFAULT = 2;
 export const RUN_CONCURRENCY_MAX = 10;
+/** So oft sucht die Schleife Laeufe mit abgelaufener Frist. */
+export const EXPIRED_SWEEP_MS = 60_000;
 
 /** `OPENAPPS_AGENT_RUN_CONCURRENCY`: ganze Zahl von 1 bis 10, sonst der Default. */
 export function runConcurrencyFrom(value: string | undefined): number {
@@ -46,11 +48,14 @@ export function createRunner(input: {
   readonly refCache?: RefCache;
   /** Fuer Tests: eigene Tools statt des Plattform-MCP. */
   readonly toolbox?: RunToolboxFactory;
+  /** Fuer Tests: Gesamtdauer eines Laufs statt `AGENT_RUN_LIMITS.runMaxMs`. */
+  readonly maxRunMs?: number;
 }): Runner {
   const running = new Set<Promise<void>>();
   const abort = new AbortController();
   let stopping = false;
   let ticking = false;
+  let lastSweep = 0;
   const toolbox: RunToolboxFactory =
     input.toolbox ??
     ((ctx, scope) =>
@@ -67,6 +72,15 @@ export function createRunner(input: {
       if (ticking || stopping) return;
       ticking = true;
       try {
+        // Laeufe mit abgelaufener Frist: Ein lebender Lauf endet vor ihr
+        // (`runMaxMs` < `leaseMs`), was sie ueberschritten hat, haelt niemand.
+        const now = input.ctx.clock.now().getTime();
+        if (now - lastSweep >= EXPIRED_SWEEP_MS) {
+          lastSweep = now;
+          await failInterruptedRuns(input.ctx).catch((error: unknown) => {
+            process.stderr.write(`WARN runner: expired runs not checked: ${String(error)}\n`);
+          });
+        }
         while (!stopping && running.size < input.concurrency) {
           const run = await claimAgentRun(input.ctx);
           if (run === null) break;
@@ -74,6 +88,7 @@ export function createRunner(input: {
             run,
             toolbox,
             signal: abort.signal,
+            ...(input.maxRunMs === undefined ? {} : { maxDurationMs: input.maxRunMs }),
           })
             .then(() => undefined)
             .catch((error: unknown) => {

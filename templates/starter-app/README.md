@@ -11,7 +11,8 @@ directory into a new repo.
   generated
 - `migrations/0001_items.sql` — an example table
 - `seeds/0001_sample.sql` — sample data, loaded locally only
-- `src/app/api/items/` — the route handlers for the two operations
+- `src/app/api/tools/[tool]/` — the one route the platform calls for every
+  tool (`createToolRoute`); the handlers are in `src/lib/tools.ts`
 - `src/app/page.tsx` — a list with empty and error state
 - `src/app/layout.tsx` — the shared platform sidebar: `loadShell(manifest)`
   from `@openapps/sdk/next` reads user and navigation on the server,
@@ -42,7 +43,7 @@ pnpm dev
 Locally `OPENAPPS_APP_BASE_PATH` is empty, so the app runs on `/`. In a
 deployment the control plane sets the path, and Next builds all links, images
 and JavaScript files under it. Therefore: no hand-written absolute paths
-(`<img src="/logo.png">`, `fetch('/api/items')`) — use `next/link`,
+(`<img src="/logo.png">`, `fetch('/api/tools/items.list')`) — use `next/link`,
 `next/image` and relative calls, otherwise the link points to the platform
 instead of the app. The review gate checks the `basePath`.
 
@@ -55,5 +56,7 @@ together with the app's own secret separates them (ADR 0007). Do not build a
 shortcut that turns the check off locally: it ends up in production sooner or
 later.
 
-The sidebar still renders without the gateway: it shows only this app and a
-placeholder instead of the user. Pages keep working.
+Without a valid signature the pages do not render either: every page calls
+`requireUser()` from `@openapps/sdk/next` before it loads data, and shows the
+error page instead. That is deliberate. Another container on the same network
+reaches the app without the gateway, and it must not get your data.

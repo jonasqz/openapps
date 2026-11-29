@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { notFound } from 'next/navigation';
 import { ErrorState } from '@openapps/ui';
 import { TextLink } from '@/components/LinkButton';
@@ -9,6 +10,9 @@ import { PageForm } from '../../../PageForm';
 export const dynamic = 'force-dynamic';
 
 export default async function EditPage({ params }: { params: Promise<{ id: string }> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const { id } = await params;
   const loaded = await loadPage(id);
   if (loaded.kind === 'missing') notFound();

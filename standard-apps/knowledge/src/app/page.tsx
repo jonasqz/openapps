@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { Card, CardBody, EmptyState, ErrorState, PageHeader } from '@openapps/ui';
 import { AnswerPanel } from '@/components/AnswerPanel';
 import { Highlighted } from '@/components/Highlighted';
@@ -25,6 +26,9 @@ const UI_LIMIT = 10;
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function SearchPage({ searchParams }: { searchParams: SearchParams }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const raw = (await searchParams).q;
   const q = (Array.isArray(raw) ? raw[0] : raw)?.trim().slice(0, QUERY_MAX) ?? '';
 

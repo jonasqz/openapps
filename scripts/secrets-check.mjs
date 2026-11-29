@@ -8,6 +8,9 @@
 // CI (gitleaks-action nutzt die eingebaute Standard-Konfiguration bzw. eine
 // .gitleaks.toml im Repo-Wurzelverzeichnis, falls es sie gibt). Ohne gitleaks
 // laeuft eine kleine eingebaute Notpruefung auf die offensichtlichsten Muster.
+// Die Pfad-Regeln (`.env*`, `infra/lokal/.agents/`, Schluesseldateien) laufen
+// immer, auch mit gitleaks: gitleaks prueft Inhalte, und eine `.env` mit
+// einem Wert, den keine seiner Regeln kennt, ginge sonst durch.
 // Dieses Script installiert oder laedt nie etwas herunter und gibt gefundene
 // Werte nie aus, nur Datei, Zeile und Regel.
 //
@@ -47,7 +50,7 @@ const CONTENT_RULES = [
   { id: "pypi-token", re: /\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}/ },
 ];
 
-// Notpruefung: Dateipfade, die nie ins Repo gehoeren.
+// Dateipfade, die nie ins Repo gehoeren. Laufen immer, nicht nur in der Notpruefung.
 const PATH_RULES = [
   {
     id: "env-file",
@@ -162,16 +165,34 @@ function scanPaths(files, findings) {
   }
 }
 
-// Notpruefung der gestagten Aenderungen: nur hinzugefuegte Zeilen.
-function fallbackStaged(root) {
-  const findings = [];
-  const names = git(
-    ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--no-renames"],
-    { cwd: root },
-  )
+function stagedNames(root) {
+  return git(["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--no-renames"], {
+    cwd: root,
+  })
     .split("\0")
     .filter(Boolean);
-  scanPaths(names, findings);
+}
+
+// Die Pfad-Regeln fuer die gestagten Dateien bzw. den Arbeitsbaum.
+function pathFindings(root) {
+  const findings = [];
+  scanPaths(STAGED ? stagedNames(root) : listWorktreeFiles(root), findings);
+  return findings;
+}
+
+function report(findings) {
+  console.error(`\nsecrets: ${findings.length} possible secret(s) found:`);
+  for (const f of findings) {
+    console.error(`  ${f.file}${f.line ? `:${f.line}` : ""}  [${f.rule}]`);
+  }
+  console.error("\nRemove the secret (and rotate it if it was real), or unstage the file.");
+  console.error("For a verified false positive, add `gitleaks:allow` as a comment on that line.");
+}
+
+// Notpruefung der gestagten Aenderungen: nur hinzugefuegte Zeilen. Die
+// Pfad-Regeln laufen vorher in `main`.
+function fallbackStaged(root) {
+  const findings = [];
 
   const diff = git(
     [
@@ -221,11 +242,11 @@ function fallbackStaged(root) {
   return findings;
 }
 
-// Notpruefung des Arbeitsbaums: alle Dateien, die git sieht.
+// Notpruefung des Arbeitsbaums: alle Dateien, die git sieht. Die Pfad-Regeln
+// laufen vorher in `main`.
 function fallbackWorktree(root) {
   const findings = [];
   const files = listWorktreeFiles(root);
-  scanPaths(files, findings);
   for (const rel of files) {
     const abs = path.join(root, rel);
     let st;
@@ -253,6 +274,15 @@ function main() {
     return 2;
   }
 
+  // Zuerst die Pfade, unabhaengig von gitleaks.
+  let byPath;
+  try {
+    byPath = pathFindings(root);
+  } catch (err) {
+    console.error(`secrets: check failed: ${err.message}`);
+    return 2;
+  }
+
   const gl = findGitleaks();
   if (gl) {
     const code = runGitleaks(gl, root);
@@ -261,25 +291,24 @@ function main() {
       console.error("Remove the secret (and rotate it if it was real). For a verified false");
       console.error("positive, add `gitleaks:allow` as a comment on that line.");
     }
+    if (byPath.length > 0) {
+      report(byPath);
+      return code === 2 ? 2 : 1;
+    }
     return code;
   }
 
   console.error("secrets: gitleaks is not installed. Running the built-in minimal check only.");
   let findings;
   try {
-    findings = STAGED ? fallbackStaged(root) : fallbackWorktree(root);
+    findings = [...byPath, ...(STAGED ? fallbackStaged(root) : fallbackWorktree(root))];
   } catch (err) {
     console.error(`secrets: check failed: ${err.message}`);
     return 2;
   }
 
   if (findings.length > 0) {
-    console.error(`\nsecrets: ${findings.length} possible secret(s) found:`);
-    for (const f of findings) {
-      console.error(`  ${f.file}${f.line ? `:${f.line}` : ""}  [${f.rule}]`);
-    }
-    console.error("\nRemove the secret (and rotate it if it was real), or unstage the file.");
-    console.error("For a verified false positive, add `gitleaks:allow` as a comment on that line.");
+    report(findings);
     console.error("");
     for (const l of INSTALL_HINT) console.error(l);
     return 1;

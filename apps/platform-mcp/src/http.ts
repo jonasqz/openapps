@@ -28,8 +28,10 @@ const PORT = Number(process.env.PLATFORM_MCP_PORT ?? '3001');
 const HOST = process.env.PLATFORM_MCP_HOST ?? '127.0.0.1';
 
 const masterSecret = process.env.OPENAPPS_AUTH_MASTER_SECRET;
-if (masterSecret === undefined) {
-  throw new Error('OPENAPPS_AUTH_MASTER_SECRET is missing');
+// Leer zaehlt als fehlend: Mit einem leeren Secret waeren die Signaturen an
+// die Apps (Identitaets-Header) fuer jeden nachrechenbar.
+if (masterSecret === undefined || masterSecret.trim() === '') {
+  throw new Error('OPENAPPS_AUTH_MASTER_SECRET is missing or empty');
 }
 const invoker = createHttpInvoker({ authMasterSecret: masterSecret });
 // Ein Cache je Prozess fuer `resolve_refs` (ADR 0023 B, 60 s); Rechte prueft jeder Aufruf.

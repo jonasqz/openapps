@@ -20,6 +20,13 @@ import type { Queryable } from './pool';
 /** Name des Schemas von Better Auth (Migration 0008), wie `AUTH_DB_SCHEMA`. */
 const AUTH_SCHEMA = 'control_plane';
 
+/**
+ * Schluessel der Advisory-Sperre um das Schreiben eines Ereignisses. Zwei
+ * int4: der erste fuer openapps (wie in `migrate.ts`), der zweite fuer die
+ * Ereignisse (Migration 0017).
+ */
+export const EVENT_SEQ_LOCK: readonly [number, number] = [0x6f61, 17];
+
 const EVENT_COLUMNS = `
   e.seq, e.app_name, e.event_id, e.type, e.object, e.title, e.path, e.actor,
   e.audience, e.importance, e.occurred_at, e.received_at`;
@@ -79,6 +86,15 @@ export function createEventRepository(pool: pg.Pool): EventRepository {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        // Die Cursor (Migration 0019) setzen voraus, dass `seq` in derselben
+        // Reihenfolge sichtbar wird, in der es vergeben wird. Ohne Sperre
+        // kann Transaktion A seq 10 ziehen, B seq 11 ziehen und zuerst
+        // committen; ein Abonnent sieht 11, quittiert bis 11 — und 10 taucht
+        // danach unter dem Cursor auf und wird nie zugestellt. Die Sperre
+        // gilt bis zum Ende der Transaktion; so endet A, bevor B seine
+        // Nummer zieht. Eingaenge werden damit nacheinander geschrieben —
+        // fuer die Rate, mit der Apps Ereignisse melden, genuegt das.
+        await client.query('SELECT pg_advisory_xact_lock($1, $2)', [...EVENT_SEQ_LOCK]);
         const { rows } = await client.query<EventRow>(
           `INSERT INTO events AS e (app_name, event_id, type, object, title, path, actor,
                                     audience, importance, occurred_at)

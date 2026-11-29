@@ -129,6 +129,6 @@ cp .env.example .env
 pnpm dev
 ```
 
-Without the gateway there is no user. Tool calls and forms need the five
+Without the gateway there is no user. Pages, tool calls and forms need the five
 `X-Auth-*` headers, signed with `signatureFor` from `@openapps/sdk`, and an
 `X-Forwarded-Host` equal to `OPENAPPS_APP_HOST`.

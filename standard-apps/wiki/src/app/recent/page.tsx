@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { PageHeader } from '@openapps/ui';
 import { PageTable } from '@/components/PageTable';
 import { listPages, type PageSummary } from '@/lib/pages';
@@ -8,6 +9,9 @@ export const dynamic = 'force-dynamic';
 const RECENT_LIMIT = 50;
 
 export default async function RecentPage() {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   let pages: PageSummary[] = [];
   let failed = false;
   try {

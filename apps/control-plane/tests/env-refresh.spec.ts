@@ -43,7 +43,6 @@ function deploy(harness: Harness, version: string, gitSha: string, ctx = harness
     appIdOrName: 'wiki',
     version,
     gitSha,
-    repoDir: '/tmp/wiki',
     manifest: manifest('wiki', version),
     codeFacts: { tables: ['items'], tools: ['wiki.list'], envVars: [] },
   });
@@ -52,11 +51,11 @@ function deploy(harness: Harness, version: string, gitSha: string, ctx = harness
 describe('Env einer bestehenden App bei jedem Deploy', () => {
   it('zieht beim zweiten Deploy die Plattform-Schluessel nach, ohne DATABASE_URL', async () => {
     const harness = await setup();
-    await deploy(harness, '1.0.0', 'aaaaaa1');
+    await deploy(harness, '1.0.0', 'aaaaaa1000000000000000000000000000000000');
     // Anlegen und erster Deploy ziehen je eine DSN; danach keine mehr.
     const drawn = harness.provisioner.provisioned.length;
 
-    const second = await deploy(harness, '1.1.0', 'bbbbbb2');
+    const second = await deploy(harness, '1.1.0', 'bbbbbb2000000000000000000000000000000000');
     expect(second.deployment.status).toBe('live');
 
     const merges = harness.backend.calls.filter((c) => c.method === 'mergeEnv');
@@ -75,7 +74,7 @@ describe('Env einer bestehenden App bei jedem Deploy', () => {
 
   it('der erste Deploy setzt die ganze Env einmal, mit DATABASE_URL, und zieht nichts nach', async () => {
     const harness = await setup();
-    await deploy(harness, '1.0.0', 'aaaaaa1');
+    await deploy(harness, '1.0.0', 'aaaaaa1000000000000000000000000000000000');
     expect(harness.backend.calls.filter((c) => c.method === 'setEnv')).toHaveLength(1);
     expect(harness.backend.calls.filter((c) => c.method === 'mergeEnv')).toHaveLength(0);
     expect(harness.backend.calls.find((c) => c.method === 'setEnv')?.args[1]).toContain(
@@ -85,12 +84,14 @@ describe('Env einer bestehenden App bei jedem Deploy', () => {
 
   it('bricht den Deploy ab, wenn das Nachziehen scheitert: nichts startet, die alte Fassung bleibt', async () => {
     const harness = await setup();
-    const first = await deploy(harness, '1.0.0', 'aaaaaa1');
+    const first = await deploy(harness, '1.0.0', 'aaaaaa1000000000000000000000000000000000');
     const drawn = harness.provisioner.provisioned.length;
 
     const failing = createRecordingBackend({ mergeEnvFailsWith: 'backend down' });
     const ctx = { ...harness.ctx, backend: failing };
-    await expect(deploy(harness, '1.1.0', 'bbbbbb2', ctx)).rejects.toThrow('backend down');
+    await expect(
+      deploy(harness, '1.1.0', 'bbbbbb2000000000000000000000000000000000', ctx),
+    ).rejects.toThrow('backend down');
 
     expect(failing.calls.map((c) => c.method)).toEqual(['mergeEnv']);
     const app = await harness.ctx.apps.findByName('wiki');

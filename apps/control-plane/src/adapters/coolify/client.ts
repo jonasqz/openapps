@@ -70,8 +70,12 @@ export function createCoolifyBackend(config: CoolifyConfig): DeploymentBackend {
     });
 
     if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw new Error(`deploy backend answered ${response.status}: ${text.slice(0, 500)}`);
+      // Nur das Feld `message` des Anbieters, nie der ganze Body: Eine
+      // Validierungsantwort auf `setEnv` koennte sonst Werte der Env bis zum
+      // Aufrufer durchreichen.
+      throw new Error(
+        `deploy backend answered ${response.status}${await upstreamReason(response)}`,
+      );
     }
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
@@ -349,4 +353,17 @@ function mapStatus(raw: string | undefined): BackendStatus {
   if (value.includes('exited') || value.includes('stopped')) return 'stopped';
   if (value.includes('fail') || value.includes('error')) return 'failed';
   return 'unknown';
+}
+
+/** Das Feld `message` einer Fehlerantwort, gekuerzt und einzeilig; sonst nichts. */
+async function upstreamReason(response: Response): Promise<string> {
+  const text = await response.text().catch(() => '');
+  let message: unknown;
+  try {
+    message = (JSON.parse(text) as { message?: unknown }).message;
+  } catch {
+    return '';
+  }
+  if (typeof message !== 'string' || message.trim() === '') return '';
+  return `: ${message.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200)}`;
 }

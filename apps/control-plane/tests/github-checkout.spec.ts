@@ -132,3 +132,67 @@ describe('Repo-URL zu owner/name', () => {
     }
   });
 });
+
+describe('Nur der konfigurierte Host', () => {
+  it('weist eine Git-URL auf einem fremden Host ab, bevor etwas das Netz sieht', async () => {
+    const { urls } = fetchReturning(() => new Response('', { status: 200 }));
+    const backend = createGitHubRepositoryBackend(config);
+
+    for (const gitUrl of [
+      'https://evil.example/acme/crm.git',
+      'git@evil.example:acme/crm.git',
+      // Zugangsdaten vor dem Host sind kein Host.
+      'https://token@github.com/acme/crm.git',
+    ]) {
+      await expect(backend.checkout({ gitUrl, gitSha: 'a'.repeat(40) })).rejects.toThrow();
+      await expect(
+        backend.tagRelease({ gitUrl, gitSha: 'a'.repeat(40), tag: 'v1.0.0' }),
+      ).rejects.toThrow();
+    }
+    expect(urls).toEqual([]);
+  });
+
+  it('nimmt den Host aus GITHUB_GIT_HOST, Gross- und Kleinschreibung egal', async () => {
+    const bytes = archive();
+    const { urls } = fetchReturning(() => new Response(bytes, { status: 200 }));
+    const backend = createGitHubRepositoryBackend({ ...config, gitHost: 'ghe.example' });
+
+    await expect(
+      backend.checkout({ gitUrl: 'https://github.com/acme/crm.git', gitSha: 'a'.repeat(40) }),
+    ).rejects.toThrow(/not on the configured repo host/);
+    const checkout = await backend.checkout({
+      gitUrl: 'https://GHE.example/acme/crm.git',
+      gitSha: 'a'.repeat(40),
+    });
+    await checkout.dispose();
+    expect(urls).toHaveLength(1);
+  });
+
+  it('erkennt als eigenes Repo nur Host und Organisation der Konfiguration', () => {
+    const backend = createGitHubRepositoryBackend(config);
+    expect(backend.ownsRepository?.('https://github.com/acme/crm.git')).toBe(true);
+    expect(backend.ownsRepository?.('git@github.com:ACME/crm.git')).toBe(true);
+    expect(backend.ownsRepository?.('https://github.com/evil/crm.git')).toBe(false);
+    expect(backend.ownsRepository?.('https://evil.example/acme/crm.git')).toBe(false);
+    expect(backend.ownsRepository?.('not a url')).toBe(false);
+    // Kein Pfad an der Ablage vorbei: Auf dem Server gibt es keine Arbeitskopie des Aufrufers.
+    expect(backend.acceptsCallerWorkingCopy).not.toBe(true);
+  });
+
+  it('reicht den Body einer Fehlerantwort nicht durch, nur ihr Feld message', async () => {
+    fetchReturning(
+      () =>
+        new Response(JSON.stringify({ message: 'Not Found', leaked: 'internal-detail' }), {
+          status: 404,
+        }),
+    );
+    const error = await createGitHubRepositoryBackend(config)
+      .checkout({ gitUrl: 'https://github.com/acme/crm.git', gitSha: 'a'.repeat(40) })
+      .then(
+        () => new Error('resolved'),
+        (e: unknown) => e as Error,
+      );
+    expect(error.message).toContain('Not Found');
+    expect(error.message).not.toContain('internal-detail');
+  });
+});

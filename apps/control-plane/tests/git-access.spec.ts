@@ -368,7 +368,6 @@ describe('Tag beim Live-Gang', () => {
       appIdOrName: 'crm',
       version,
       gitSha,
-      repoDir: '/tmp/crm',
       manifest: manifest('crm', version),
       codeFacts: { tables: ['items'], tools: ['crm.list'], envVars: [] },
     });
@@ -376,23 +375,31 @@ describe('Tag beim Live-Gang', () => {
 
   it('setzt v<version> auf den SHA, mit der Git-URL aus dem Register', async () => {
     const harness = await setup();
-    const outcome = await deploy(harness, '1.2.0', 'abcdef1');
+    const outcome = await deploy(harness, '1.2.0', 'abcdef1000000000000000000000000000000000');
 
     expect(outcome.deployment.status).toBe('live');
     const app = await harness.ctx.apps.findByName('crm');
     expect(harness.repositories.tags).toEqual([
-      { gitUrl: app?.source.git, gitSha: 'abcdef1', tag: 'v1.2.0' },
+      {
+        gitUrl: app?.source.git,
+        gitSha: 'abcdef1000000000000000000000000000000000',
+        tag: 'v1.2.0',
+      },
     ]);
     const entry = harness.store.auditEntries.find((e) => e.action === 'tag_release');
     expect(entry).toMatchObject({ outcome: 'allowed' });
-    expect(entry?.detail).toMatchObject({ tag: 'v1.2.0', gitSha: 'abcdef1', state: 'tagged' });
+    expect(entry?.detail).toMatchObject({
+      tag: 'v1.2.0',
+      gitSha: 'abcdef1000000000000000000000000000000000',
+      state: 'tagged',
+    });
   });
 
   it('bleibt live, wenn der Tag scheitert, und schreibt den Fehler ins Audit-Log', async () => {
     const harness = await setup({
       repositories: createRecordingRepositoryBackend({ failTagWith: 'refs API 403' }),
     });
-    const outcome = await deploy(harness, '1.2.0', 'abcdef1');
+    const outcome = await deploy(harness, '1.2.0', 'abcdef1000000000000000000000000000000000');
 
     expect(outcome.deployment.status).toBe('live');
     const app = await harness.ctx.apps.findByName('crm');
@@ -412,7 +419,7 @@ describe('Tag beim Live-Gang', () => {
         failTagWith: 'tag v1.2.0 already exists on another commit; tags are never moved',
       }),
     });
-    const outcome = await deploy(harness, '1.2.0', 'abcdef1');
+    const outcome = await deploy(harness, '1.2.0', 'abcdef1000000000000000000000000000000000');
     expect(outcome.deployment.status).toBe('live');
     const entry = harness.store.auditEntries.find((e) => e.action === 'tag_release');
     expect(entry?.outcome).toBe('error');
@@ -435,8 +442,7 @@ describe('Tag beim Live-Gang', () => {
         actor: admin,
         appIdOrName: 'crm',
         version: '2.0.0',
-        gitSha: 'abcdef2',
-        repoDir: '/tmp/crm',
+        gitSha: 'abcdef2000000000000000000000000000000000',
         manifest: manifest('crm', '2.0.0'),
         codeFacts: { tables: ['items'], tools: ['crm.list'], envVars: [] },
       }),
@@ -458,9 +464,17 @@ describe('get_repo_access (Domaene)', () => {
 
     expect(access.cloneUrl).toBe((await harness.ctx.apps.findByName('crm'))?.source.git);
     expect(access.branch).toBe('main');
-    expect(access.credentialHelper.configCommands.join('\n')).toContain(
-      "credential.helper 'openapps crm'",
+    // Nur fuer den Host des App-Repos, nie fuer jeden Host (Submodule).
+    const host = new URL(access.cloneUrl).host;
+    expect(access.credentialHelper.host).toBe(host);
+    expect(access.credentialHelper.configCommands).toEqual([
+      `git config --local 'credential.https://${host}.helper' ''`,
+      `git config --local --add 'credential.https://${host}.helper' 'openapps crm'`,
+    ]);
+    expect(access.credentialHelper.cloneCommand).toBe(
+      `git -c 'credential.https://${host}.helper=' -c 'credential.https://${host}.helper=openapps crm' clone ${access.cloneUrl}`,
     );
+    expect(access.credentialHelper.configCommands.join('\n')).not.toMatch(/credential\.helper/);
     expect(JSON.stringify(access)).not.toContain(issued.token);
     expect(JSON.stringify(access)).not.toMatch(/password|token-\d/);
   });
@@ -525,8 +539,12 @@ describe('POST /api/git/credentials', () => {
       username: string;
       password: string;
       expiresAt: string;
+      host: string | null;
     };
     expect(body.username).toBe('x-test');
+    // Der Host aus der Clone-URL: Der Helper gibt das Token nur fuer ihn heraus.
+    const app = await harness.ctx.apps.findByName('crm');
+    expect(body.host).toBe(new URL(app?.source.git ?? '').host);
     expect(body.password).toBe(harness.repositories.issued[0]?.token);
     expect(auditText(harness)).not.toContain(body.password);
   });

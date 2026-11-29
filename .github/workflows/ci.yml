@@ -11,8 +11,36 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # Test-Postgres wie in apps/control-plane/docker-compose.yml: dieselben
+    # Testwerte (keine echten Daten, nur im Runner erreichbar) und derselbe
+    # Port, damit der Default von TEST_DATABASE_URL greift. turbo reicht
+    # TEST_DATABASE_URL nicht an die Tests durch (strict env), `CI` schon.
+    # Mit CI=true scheitern die Postgres-Tests, statt sich zu ueberspringen
+    # (apps/control-plane/tests/pg-helpers.ts).
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: openapps_owner
+          POSTGRES_PASSWORD: openapps_test
+          POSTGRES_DB: openapps_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U openapps_owner -d openapps_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
+      # Service-Container lassen sich nicht bauen, nur starten. pgvector kommt
+      # deshalb nachtraeglich hinein, aus derselben PGDG-Quelle wie im
+      # Betriebs-Image (infra/betrieb/postgres/Dockerfile). Ohne Neustart:
+      # CREATE EXTENSION laedt die Bibliothek erst beim ersten Gebrauch.
+      - name: pgvector in the test Postgres
+        run: |
+          docker exec ${{ job.services.postgres.id }} sh -c \
+            'apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-16-pgvector'
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -26,6 +54,19 @@ jobs:
         run: |
           pnpm --filter @openapps/app-manifest run build
           git diff --exit-code -- packages/app-manifest/schema
+
+  # Baut, was ausgeliefert wird, ohne es zu pushen. Kontext ist wie in
+  # infra/betrieb/docker-compose.yml die Wurzel des Repos.
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Control plane image
+        run: docker build -f apps/control-plane/Dockerfile -t openapps-control-plane:ci .
+      - name: Postgres image
+        run: docker build -f infra/betrieb/postgres/Dockerfile -t openapps-postgres:ci .
+      - name: Deny backend image
+        run: docker build -f infra/betrieb/deny-backend/Dockerfile -t openapps-deny-backend:ci .
 
   secrets:
     runs-on: ubuntu-latest

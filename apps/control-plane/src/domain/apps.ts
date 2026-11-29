@@ -3,9 +3,10 @@
  * das Deploy-Backend ist nur `ctx.backend`.
  */
 
+import { manifestSourceSchema, validateAppManifest } from '@openapps/app-manifest';
 import { audited } from './audit';
 import { can, canSubjects, requirePermission } from './can';
-import { ConflictError, NotFoundError, PermissionDeniedError } from './errors';
+import { ConflictError, NotFoundError, PermissionDeniedError, ValidationError } from './errors';
 import { appsDomainFor, assertNewAppName, dbRoleFor, schemaNameFor } from './naming';
 import { requireCodeStorage } from './repo-access';
 import type { DomainContext } from './context';
@@ -109,6 +110,13 @@ export async function createApp(ctx: DomainContext, input: CreateAppInput): Prom
         throw new ConflictError(`App "${name}" already exists`);
       }
 
+      // Manifest und Quelle kommen von HTTP und MCP. Geprueft wird mit dem
+      // einen Schema aus `@openapps/app-manifest`, bevor etwas entsteht.
+      assertValidManifest(input.manifest, input.source);
+      if (input.source !== undefined) {
+        await assertAcceptableSource(ctx, input.source);
+      }
+
       const schemaName = schemaNameFor(name);
       const dbRole = dbRoleFor(name);
       const displayName = input.displayName ?? input.manifest.displayName;
@@ -183,6 +191,63 @@ export async function listApps(
   });
 
   return visible;
+}
+
+/**
+ * Ohne eigene Quelle ersetzt die Control Plane `source` durch das angelegte
+ * Repo; was der Aufrufer dort schrieb, zaehlt nicht und wird deshalb auch
+ * nicht geprueft. Geprueft wird das Manifest so, wie es gespeichert wuerde —
+ * mit einer Platzhalter-Quelle, weil das Repo vor der Pruefung nicht entstehen
+ * soll.
+ */
+const PLACEHOLDER_SOURCE: ManifestSource = { git: 'https://repo.invalid/app.git', tag: 'v0.0.0' };
+
+function assertValidManifest(manifest: AppManifest, source: ManifestSource | undefined): void {
+  const result = validateAppManifest({ ...manifest, source: source ?? PLACEHOLDER_SOURCE });
+  if (!result.ok) {
+    const issues = result.issues
+      .slice(0, 10)
+      .map((issue) => `${issue.path === '' ? '(root)' : issue.path}: ${issue.message}`);
+    throw new ValidationError(`the manifest is not valid: ${issues.join('; ')}`);
+  }
+}
+
+/**
+ * Eine eigene Quelle nur aus der Ablage der Plattform, und nur, wenn keine
+ * andere App schon aus ihr gebaut wird. Sonst koennte `create_app` ein
+ * fremdes Repo mit dem Token der Plattform lesen und bauen, oder zwei Apps
+ * teilten sich ein Repo — und mit ihm Schreibzugang und Release-Tags.
+ */
+async function assertAcceptableSource(ctx: DomainContext, source: ManifestSource): Promise<void> {
+  if (!manifestSourceSchema.safeParse(source).success) {
+    throw new ValidationError('source must be { git: https:// or git@ URL, tag }');
+  }
+  // Fehlt die Pruefung im Anschluss, gilt Default-Deny.
+  if (ctx.repositories.ownsRepository?.(source.git) !== true) {
+    throw new ValidationError(
+      "source must be a repo in the platform's code storage (configured host and organisation)",
+    );
+  }
+  const wanted = normalizeGitUrl(source.git);
+  const taken = (await ctx.apps.listAll()).find(
+    (app) => normalizeGitUrl(app.source.git) === wanted,
+  );
+  if (taken !== undefined) {
+    throw new ConflictError(`this repo is already registered for app "${taken.name}"`);
+  }
+}
+
+/**
+ * Vergleichsform einer Git-URL: `https://host/owner/name` und
+ * `git@host:owner/name.git` sind dasselbe Repo.
+ */
+function normalizeGitUrl(gitUrl: string): string {
+  return gitUrl
+    .trim()
+    .toLowerCase()
+    .replace(/^git@([^:]+):/, 'https://$1/')
+    .replace(/\/+$/, '')
+    .replace(/\.git$/, '');
 }
 
 async function createRepository(

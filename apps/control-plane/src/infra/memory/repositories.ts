@@ -96,7 +96,13 @@ export function createMemoryStore(options?: { now?: () => Date }): MemoryStore {
 
   const appRepo: AppRepository = {
     async create(input: NewApp): Promise<App> {
-      if ([...apps.values()].some((a) => a.name === input.name)) {
+      // Wie die UNIQUE-Spalten aus Migration 0001 (name, schema_name, db_role).
+      if (
+        [...apps.values()].some(
+          (a) =>
+            a.name === input.name || a.schemaName === input.schemaName || a.dbRole === input.dbRole,
+        )
+      ) {
         throw new ConflictError(`App "${input.name}" already exists`);
       }
       const app: App = {
@@ -126,7 +132,12 @@ export function createMemoryStore(options?: { now?: () => Date }): MemoryStore {
       return [...apps.values()].find((a) => a.name === name) ?? null;
     },
     async listAll() {
-      return [...apps.values()].filter((a) => a.archivedAt === null);
+      // Wie `ORDER BY name` in Postgres; `localeCompare` wie bei Gruppen und
+      // Agents. Bei Namen mit Bindestrich kann die Collation der Datenbank
+      // im Detail anders sortieren — fuer die Tests der Domaene genuegt es.
+      return [...apps.values()]
+        .filter((a) => a.archivedAt === null)
+        .sort((a, b) => a.name.localeCompare(b.name));
     },
     async setDeploymentPointers(appId, currentId, previousId) {
       apps.set(appId, {
@@ -145,6 +156,17 @@ export function createMemoryStore(options?: { now?: () => Date }): MemoryStore {
 
   const deploymentRepo: DeploymentRepository = {
     async create(input: NewDeployment): Promise<Deployment> {
+      // UNIQUE (app_id, version) aus Migration 0002, mit derselben Meldung
+      // wie `src/infra/pg/repositories.ts`.
+      if (
+        [...deployments.values()].some(
+          (d) => d.appId === input.appId && d.version === input.version,
+        )
+      ) {
+        throw new ConflictError(
+          `version "${input.version}" of this app was already submitted; deploy a new version`,
+        );
+      }
       const deployment: Deployment = {
         id: nextId('dep'),
         appId: input.appId,
@@ -189,6 +211,17 @@ export function createMemoryStore(options?: { now?: () => Date }): MemoryStore {
 
   const grantRepo: GrantRepository = {
     async insert(input: NewGrant): Promise<Grant> {
+      // grants_unique_active_idx aus Migration 0003.
+      const duplicate = [...grants.values()].some(
+        (g) =>
+          g.revokedAt === null &&
+          g.verb === input.verb &&
+          g.subject.kind === input.subject.kind &&
+          g.subject.id === input.subject.id &&
+          g.resource.kind === input.resource.kind &&
+          g.resource.id === input.resource.id,
+      );
+      if (duplicate) throw new ConflictError('this grant already exists');
       const entry: Grant = {
         id: nextId('grant'),
         subject: input.subject,
@@ -224,8 +257,13 @@ export function createMemoryStore(options?: { now?: () => Date }): MemoryStore {
       );
     },
     async revoke(id, revokedBy, revokedAt) {
+      // Wie `WHERE revoked_at IS NULL` in Postgres: Ein schon widerrufener
+      // Eintrag wird nicht noch einmal widerrufen (Zeitpunkt und Person des
+      // ersten Widerrufs bleiben stehen).
       const entry = grants.get(id);
-      if (entry === undefined) throw new NotFoundError(`grant "${id}" does not exist`);
+      if (entry === undefined || entry.revokedAt !== null) {
+        throw new NotFoundError(`active grant "${id}" does not exist`);
+      }
       const updated: Grant = { ...entry, revokedAt, revokedBy };
       grants.set(id, updated);
       return updated;
@@ -258,6 +296,14 @@ export function createMemoryStore(options?: { now?: () => Date }): MemoryStore {
 
   const agentRepo: AgentIdentityRepository = {
     async create(input: NewAgentIdentity): Promise<AgentIdentity> {
+      // UNIQUE name und oauth_client_id aus Migration 0005.
+      if (
+        [...agents.values()].some(
+          (a) => a.name === input.name || a.oauthClientId === input.oauthClientId,
+        )
+      ) {
+        throw new ConflictError(`agent "${input.name}" already exists`);
+      }
       const identity: AgentIdentity = {
         id: nextId('agent'),
         name: input.name,

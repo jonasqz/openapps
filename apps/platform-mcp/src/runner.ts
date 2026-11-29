@@ -7,9 +7,11 @@
  * Ohne Chat-Modell startet er trotzdem und wartet: Ohne Modell legt die
  * Plattform keinen Lauf an, und einen alten beendet er mit `not_configured`.
  *
- * Beim Start enden Laeufe, die ein frueherer Prozess hielt, als `failed`
- * (`interrupted`); sie werden nicht wiederholt, weil ein halber Lauf schon
- * in Apps geschrieben haben kann.
+ * Beim Start enden alle Laeufe in `running` als `failed` (`interrupted`):
+ * Es gibt genau einen solchen Prozess, also haelt sie niemand mehr. Sie
+ * werden nicht wiederholt, weil ein halber Lauf schon in Apps geschrieben
+ * haben kann. Danach raeumt die Schleife regelmaessig Laeufe mit
+ * abgelaufener Frist ab, und jeder Lauf endet nach `runMaxMs`.
  */
 
 import { chatConfigured, createRefCache } from '@openapps/control-plane/domain';
@@ -35,7 +37,7 @@ const pollMs = chatConfigured(ctx) ? 2000 : 15_000;
 
 async function main(): Promise<void> {
   try {
-    const interrupted = await failInterruptedRuns(ctx);
+    const interrupted = await failInterruptedRuns(ctx, { allRunning: true });
     if (interrupted > 0) {
       process.stderr.write(`runner: ${String(interrupted)} interrupted run(s) marked as failed\n`);
     }

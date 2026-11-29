@@ -15,7 +15,9 @@
 3. `migrations/` — one SQL file per change, numbered in ascending order. Never
    change an existing migration. No `create role`, no `grant`, no
    `create schema`: the control plane does that.
-4. `src/app/api/` — the route handlers, exactly the operations from the spec.
+4. `src/lib/tools.ts` — one handler per tool from `app.json`. They are served
+   by the one route `src/app/api/tools/[tool]/route.ts` (`createToolRoute`);
+   the platform calls nothing else. Do not add a REST route next to it.
 5. `src/app/` — the screens, only now. Only with `@openapps/ui`.
 
 ## Where your path comes from
@@ -27,21 +29,28 @@ Leave the line as it is and do not hard-code the path anywhere — the review
 gate checks both.
 
 What depends on it: every absolute path you write yourself bypasses the
-`basePath`. `<img src="/logo.png">` and `fetch('/api/items')` end up on the
+`basePath`. `<img src="/logo.png">` and `fetch('/api/tools/items.list')` end up on the
 platform, not in your app. Use `next/link` and `next/image` (they include the
 `basePath`) and call your own endpoints relatively.
 
 ## Where you get the user
 
-```ts
-import { getUser } from '@openapps/sdk';
+In every page (and every server-side data loader), before the first query:
 
-const user = getUser(request.headers); // throws if the request did not come through the gateway
+```ts
+import { requireUser } from '@openapps/sdk/next';
+
+const user = await requireUser(); // throws (401) if the request did not come through the gateway
 ```
 
-Do not build a login. Never read the `X-Auth-*` headers yourself — only via
-`getUser`, because only the SDK checks that the request really came through
-the gateway.
+Call it outside the `try` that sets your error state, so a missing signature
+is never shown as "could not load". Another container on the same network can
+reach your app without the gateway; without this line it would get the data.
+
+Tool handlers get the user from `createToolRoute` (`ctx.user`), server
+actions call `getUser(await headers())` from `@openapps/sdk`. Do not build a
+login. Never read the `X-Auth-*` headers yourself, because only the SDK checks
+that the request really came through the gateway.
 
 ## Where you get the database
 
@@ -80,7 +89,8 @@ app only provides its own sections.
 - `loadShell(manifest)` from `@openapps/sdk/next` reads the user (`getUser`)
   and the platform navigation (`getNavigation`) from the gateway headers on
   the server. It never throws: without a valid signature the sidebar shows
-  only your app.
+  only your app. It is display only and does not protect a page; that is
+  `requireUser()`.
 - `NextPlatformShell` from `@openapps/ui/next` renders `PlatformShell` with
   your sections, marks the current page and navigates inside the app with
   the Next router.

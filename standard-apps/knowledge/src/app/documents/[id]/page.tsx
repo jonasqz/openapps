@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { notFound } from 'next/navigation';
 import { Card, CardBody, CardHeader, DetailPattern, EmptyState, ErrorState } from '@openapps/ui';
 import { ToolNotFoundError } from '@openapps/sdk';
@@ -22,6 +23,9 @@ export const dynamic = 'force-dynamic';
 type Params = Promise<{ id: string }>;
 
 export default async function DocumentPage({ params }: { params: Params }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const parsed = GetArgs.safeParse({ id: (await params).id, includeChunks: true });
   if (!parsed.success) notFound();
 

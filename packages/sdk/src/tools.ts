@@ -106,7 +106,17 @@ export function createToolRoute(
 
     const params = await context.params;
     const raw = Array.isArray(params.tool) ? params.tool.join('/') : params.tool;
-    const tool = raw === undefined ? '' : decodeURIComponent(raw);
+    let tool: string;
+    try {
+      tool = raw === undefined ? '' : decodeURIComponent(raw);
+    } catch {
+      // Kaputte Prozent-Kodierung (`%E0%A4%A`) wirft einen URIError. Das ist
+      // eine falsche Eingabe des Aufrufers, kein Fehler der App.
+      return Response.json(
+        { error: 'invalid', message: 'tool name is not valid URL encoding' },
+        { status: 400 },
+      );
+    }
     // Nur eigene Eintraege: `constructor`, `toString` und Co. sind keine Tools.
     const handler = Object.hasOwn(tools, tool) ? tools[tool] : undefined;
     if (handler === undefined) {
@@ -153,20 +163,44 @@ export function createToolRoute(
  * soll nicht an einem fehlenden `{}` scheitern.
  */
 async function readJsonBody(request: Request, maxBytes: number): Promise<unknown> {
-  const declared = Number(request.headers.get('content-length') ?? '0');
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    throw new ToolInputError(`body larger than ${maxBytes} bytes`);
-  }
-  const text = await request.text();
-  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
-    throw new ToolInputError(`body larger than ${maxBytes} bytes`);
-  }
+  const text = await readBodyText(request, maxBytes);
   if (text.trim() === '') return {};
   try {
     return JSON.parse(text) as unknown;
   } catch {
     throw new ToolInputError('body is not JSON');
   }
+}
+
+/**
+ * Den Body als Text, hoechstens `maxBytes` Bytes. Ein angegebenes
+ * `Content-Length` ueber der Grenze wird sofort abgewiesen. Ohne die Angabe
+ * (chunked) liest die Funktion den Strom selbst und bricht ab, sobald die
+ * Grenze ueberschritten ist. `request.text()` liest erst alles in den
+ * Speicher und prueft danach.
+ */
+async function readBodyText(request: Request, maxBytes: number): Promise<string> {
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new ToolInputError(`body larger than ${maxBytes} bytes`);
+  }
+  if (request.body === null) return '';
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      // Den Rest nicht mehr lesen; ein Fehler beim Abbrechen aendert die Antwort nicht.
+      await reader.cancel().catch(() => undefined);
+      throw new ToolInputError(`body larger than ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder('utf-8').decode(Buffer.concat(chunks));
 }
 
 /**

@@ -18,7 +18,7 @@
 import { listInbox, markInbox, type App, type DomainContext } from '../domain';
 import { PermissionDeniedError } from '../domain/errors';
 import { currentUser } from './actor';
-import { errorResponse, jsonResponse, readJson } from './http';
+import { errorResponse, isSameOriginRequest, jsonResponse, readJson } from './http';
 import { actorFromSession } from './session';
 
 export interface InboxHttpOptions {
@@ -56,16 +56,12 @@ export async function handleInboxList(
  * Eine schreibende Anfrage aus dem Browser traegt `Origin`. Kommt sie von
  * einem anderen Host als der Control Plane (etwa aus einer App auf dem
  * gemeinsamen Host), wird sie abgewiesen. Ohne `Origin` (kein Browser) zaehlt
- * nur die Session.
+ * nur die Session. Die Regel selbst steht einmal in `lib/http.ts`
+ * (`isSameOriginRequest`); die Route haengt zusaetzlich am gemeinsamen
+ * Schutz `withSessionWriteGuard`.
  */
 export function sameOriginWrite(request: Request, controlPlaneHost: string): boolean {
-  const origin = request.headers.get('origin');
-  if (origin === null) return true;
-  try {
-    return new URL(origin).hostname.toLowerCase() === controlPlaneHost.toLowerCase();
-  } catch {
-    return false;
-  }
+  return isSameOriginRequest(request, controlPlaneHost);
 }
 
 export async function handleInboxMark(

@@ -9,19 +9,21 @@
 
 import { disableAgentIdentity } from '../../../../domain';
 import { currentActor } from '../../../../lib/actor';
-import { errorResponse, jsonResponse } from '../../../../lib/http';
+import { errorResponse, jsonResponse, withSessionWriteGuard } from '../../../../lib/http';
 import { domainContext } from '../../../../lib/runtime';
 
 interface RouteContext {
   readonly params: Promise<{ readonly agent: string }>;
 }
 
-export async function DELETE(request: Request, context: RouteContext): Promise<Response> {
-  try {
-    const actor = await currentActor(request);
-    const { agent } = await context.params;
-    return jsonResponse(await disableAgentIdentity(domainContext(), { actor, name: agent }));
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
+export const DELETE = withSessionWriteGuard(
+  async (request: Request, context: RouteContext): Promise<Response> => {
+    try {
+      const actor = await currentActor(request);
+      const { agent } = await context.params;
+      return jsonResponse(await disableAgentIdentity(domainContext(), { actor, name: agent }));
+    } catch (error) {
+      return errorResponse(error);
+    }
+  },
+);

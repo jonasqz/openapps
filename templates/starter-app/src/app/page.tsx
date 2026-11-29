@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { Table } from '@openapps/ui';
 import { listItems, type Item } from '@/lib/items';
 
@@ -31,6 +32,12 @@ const toRow = (item: Item): ItemRow => ({
 export const dynamic = 'force-dynamic';
 
 export default async function ItemsPage() {
+  // Zuerst die Signatur des Gateways, ausserhalb des try: Ohne gueltige
+  // Signatur gibt es keine Zeilen und auch keinen Fehlerzustand, sondern die
+  // Fehlerseite. Ein Container im selben Netz erreicht die App auch ohne
+  // Gateway.
+  await requireUser();
+
   let items: Item[] = [];
   let failed = false;
 

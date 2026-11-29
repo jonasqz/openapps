@@ -10,7 +10,13 @@
 
 import { addGroupMember, listGroupMembers, removeGroupMember } from '../../../../../domain';
 import { currentActor } from '../../../../../lib/actor';
-import { errorResponse, jsonResponse, readJson } from '../../../../../lib/http';
+import {
+  errorResponse,
+  jsonResponse,
+  readJsonObject,
+  requiredString,
+  withSessionWriteGuard,
+} from '../../../../../lib/http';
 import { domainContext } from '../../../../../lib/runtime';
 
 interface RouteContext {
@@ -28,42 +34,40 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
   }
 }
 
-interface MemberBody {
-  readonly email?: string;
-}
-
-export async function POST(request: Request, context: RouteContext): Promise<Response> {
-  try {
-    const actor = await currentActor(request);
-    const { group } = await context.params;
-    const body = await readJson<MemberBody>(request);
-    if (body.email === undefined) {
-      return jsonResponse({ error: 'validation_failed', message: 'email is required' }, 422);
+export const POST = withSessionWriteGuard(
+  async (request: Request, context: RouteContext): Promise<Response> => {
+    try {
+      const actor = await currentActor(request);
+      const { group } = await context.params;
+      const body = await readJsonObject(request);
+      const email = requiredString(body, 'email');
+      const result = await addGroupMember(domainContext(), { actor, group, email });
+      // 200, nicht 201: Der Aufruf ist idempotent, und `added: false` heisst
+      // „war schon Mitglied". Ein 201 waere eine Zusage, dass etwas entstanden
+      // ist.
+      return jsonResponse(result);
+    } catch (error) {
+      return errorResponse(error);
     }
-    const result = await addGroupMember(domainContext(), { actor, group, email: body.email });
-    // 200, nicht 201: Der Aufruf ist idempotent, und `added: false` heisst
-    // „war schon Mitglied". Ein 201 waere eine Zusage, dass etwas entstanden
-    // ist.
-    return jsonResponse(result);
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
+  },
+);
 
-export async function DELETE(request: Request, context: RouteContext): Promise<Response> {
-  try {
-    const actor = await currentActor(request);
-    const { group } = await context.params;
-    const email = new URL(request.url).searchParams.get('email');
-    if (email === null) {
-      return jsonResponse(
-        { error: 'validation_failed', message: 'email is required as a parameter' },
-        422,
-      );
+export const DELETE = withSessionWriteGuard(
+  async (request: Request, context: RouteContext): Promise<Response> => {
+    try {
+      const actor = await currentActor(request);
+      const { group } = await context.params;
+      const email = new URL(request.url).searchParams.get('email');
+      if (email === null || email.trim() === '') {
+        return jsonResponse(
+          { error: 'validation_failed', message: 'email is required as a parameter' },
+          422,
+        );
+      }
+      const result = await removeGroupMember(domainContext(), { actor, group, email });
+      return jsonResponse(result);
+    } catch (error) {
+      return errorResponse(error);
     }
-    const result = await removeGroupMember(domainContext(), { actor, group, email });
-    return jsonResponse(result);
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
+  },
+);

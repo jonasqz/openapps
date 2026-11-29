@@ -81,7 +81,8 @@ export async function deleteDocumentAction(id: string): Promise<DeleteDocumentRe
   if (!parsed.success) return { ok: false, message: 'This document does not exist.' };
 
   try {
-    await deleteDocument(parsed.data.id);
+    const viewer = await currentViewer();
+    await deleteDocument(parsed.data.id, viewer.visibility);
     revalidatePath('/documents');
     return { ok: true };
   } catch (error) {

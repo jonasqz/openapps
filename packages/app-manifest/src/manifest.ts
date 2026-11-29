@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { requestedGrantSchema, slugSchema, verbSchema } from './permissions.js';
+import {
+  appNameSchema,
+  requestedGrantSchema,
+  slugSchema,
+  toolNameSchema,
+  verbSchema,
+} from './permissions.js';
 import { isRefAppName, isRefType, REF_LIMITS } from './refs.js';
 
 /**
@@ -49,11 +55,7 @@ export type RequiredTable = z.infer<typeof requiredTableSchema>;
  */
 export const offeredToolSchema = z
   .object({
-    name: z
-      .string()
-      .min(1)
-      .max(128)
-      .regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/, 'expected [a-z0-9._-]'),
+    name: toolNameSchema,
     description,
     verb: verbSchema,
     /** `operationId` der zugehörigen Operation in `openapi.yaml`. */
@@ -61,6 +63,42 @@ export const offeredToolSchema = z
   })
   .strict();
 export type OfferedTool = z.infer<typeof offeredToolSchema>;
+
+/**
+ * Env-Namen, die die Laufzeit selbst setzt oder auswertet. Eine App, die sie
+ * deklariert, koennte ueber den Wert den Prozess umbauen (`NODE_OPTIONS` mit
+ * `--require`, ein fremder `PATH`) oder Port und Bindung verschieben, die die
+ * Plattform vergibt. Nicht deklarierbar.
+ */
+export const RUNTIME_ENV_NAMES: readonly string[] = Object.freeze([
+  'NODE_OPTIONS',
+  'PATH',
+  'PORT',
+  'HOSTNAME',
+]);
+
+/** Praefixe der Variablen, die die Plattform setzt. */
+export const PLATFORM_ENV_PREFIXES: readonly string[] = Object.freeze(['OPENAPPS_', 'DATABASE_']);
+
+/**
+ * Die Variablen der Plattform, die eine App lesen und deshalb deklarieren darf
+ * (der Manifest-Abgleich im Review-Gate verlangt, dass jede gelesene Variable
+ * deklariert ist). Den Wert setzt immer die Plattform, nie das Manifest: Ein
+ * Default ist abgelehnt. Jeder andere Name mit diesen Praefixen ist fuer die
+ * Plattform reserviert, damit eine App keinen kuenftigen Plattform-Namen
+ * vorab belegt.
+ */
+export const PLATFORM_ENV_NAMES: readonly string[] = Object.freeze([
+  'DATABASE_URL',
+  'DATABASE_SCHEMA',
+  'OPENAPPS_AUTH_SECRET',
+  'OPENAPPS_APP_ID',
+  'OPENAPPS_APP_HOST',
+  'OPENAPPS_APP_BASE_PATH',
+  'OPENAPPS_PLATFORM_URL',
+  'OPENAPPS_CALL_SECRET',
+  'OPENAPPS_SAMPLE_DATA',
+]);
 
 /**
  * Eine Env-Variable, die die App erwartet. AGENTS.md Regel 5: Secrets kommen
@@ -89,13 +127,80 @@ export const envVarSchema = z
         message: 'a secret must not have a default in the manifest',
       });
     }
+    if (RUNTIME_ENV_NAMES.includes(value.name)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['name'],
+        message: `${value.name} is set by the platform runtime and cannot be declared by an app`,
+      });
+      return;
+    }
+    if (PLATFORM_ENV_PREFIXES.some((prefix) => value.name.startsWith(prefix))) {
+      if (!PLATFORM_ENV_NAMES.includes(value.name)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['name'],
+          message: `the prefixes ${PLATFORM_ENV_PREFIXES.join(', ')} are reserved for the platform; ${value.name} is not a platform variable`,
+        });
+      } else if (value.default !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['default'],
+          message: `${value.name} is set by the platform; the manifest must not give it a default`,
+        });
+      }
+    }
   });
 export type EnvVar = z.infer<typeof envVarSchema>;
 
 /**
+ * Der einzige einteilige Hostname, den ein Manifest als Ziel nennen darf: der
+ * Netz-Alias der Control Plane, ueber den `callAppTool` und die
+ * Plattform-Tools laufen (AGENTS.md, „Other apps and search“). Jeder andere
+ * einteilige Name ist ein Container im selben Netz, etwa eine fremde App, und
+ * ein direkter Aufruf dorthin geht am Gateway vorbei.
+ */
+export const PLATFORM_EGRESS_HOST = 'openapps-control-plane';
+
+/** Endungen fuer Namen, die nur im eigenen Netz aufloesen. */
+const INTERNAL_SUFFIXES = ['localhost', 'local', 'localdomain', 'internal', 'lan', 'home.arpa'];
+
+const HOSTNAME = /^(\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+/**
+ * Warum ein Host als Ziel nicht taugt, oder `null`. Ohne Public-Suffix-Liste:
+ * `*.co.uk` geht damit noch durch; das Review-Gate sieht jedes Ziel.
+ */
+function egressHostProblem(host: string): string | null {
+  // Die Form selbst prueft die Regex am Feld (sie steht so auch im JSON-Schema).
+  if (!HOSTNAME.test(host)) return null;
+  const wildcard = host.startsWith('*.');
+  const labels = (wildcard ? host.slice(2) : host).split('.');
+  // Eine Top-Level-Domain besteht nie nur aus Ziffern. Damit faellt jede
+  // IPv4-Angabe (169.254.169.254, 10.0.0.1), ohne dass es eine zweite Regel
+  // fuer IP-Literale braucht. IPv6 laesst die Hostname-Regel gar nicht zu.
+  if (/^\d+$/.test(labels[labels.length - 1] ?? '')) {
+    return 'IP addresses are not allowed as egress targets, name a hostname';
+  }
+  if (wildcard && labels.length < 2) {
+    return 'a wildcard must cover a domain, not a top-level domain (*.example.com, not *.com)';
+  }
+  if (!wildcard && labels.length === 1 && host !== PLATFORM_EGRESS_HOST) {
+    return `single-label hosts are internal names; only ${PLATFORM_EGRESS_HOST} is allowed`;
+  }
+  const base = labels.join('.');
+  if (INTERNAL_SUFFIXES.some((suffix) => base === suffix || base.endsWith(`.${suffix}`))) {
+    return 'internal names (localhost, .local, .internal, ...) are not allowed as egress targets';
+  }
+  return null;
+}
+
+/**
  * Ein ausgehendes Ziel. AGENTS.md Regel 7: nichts am Gateway vorbei — was hier
  * nicht steht, ist gesperrt. Hostname ohne Schema und ohne Pfad, damit das Ziel
- * als Firewall-/Proxy-Regel taugt.
+ * als Firewall-/Proxy-Regel taugt. Keine IP-Adressen (auch nicht die
+ * Metadaten-Adresse 169.254.169.254), kein Wildcard auf eine ganze
+ * Top-Level-Domain, keine internen Namen ausser der Control Plane.
  */
 export const egressTargetSchema = z
   .object({
@@ -104,9 +209,15 @@ export const egressTargetSchema = z
       .min(1)
       .max(253)
       .regex(
-        /^(\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/,
+        HOSTNAME,
         'expected a hostname without scheme and path, wildcard only as *.example.com',
-      ),
+      )
+      .superRefine((host, ctx) => {
+        const problem = egressHostProblem(host);
+        if (problem !== null) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+        }
+      }),
     protocol: z.enum(['https', 'http', 'tcp']),
     port: z.number().int().min(1).max(65535).optional(),
     reason: z.string().min(1).max(500),
@@ -203,7 +314,7 @@ export type ManifestEvent = z.infer<typeof manifestEventSchema>;
  */
 export const manifestSubscriptionSchema = z
   .object({
-    app: slugSchema,
+    app: appNameSchema,
     type: eventTypeSchema,
   })
   .strict();
@@ -276,6 +387,41 @@ export const manifestActionSchema = z
   .strict();
 export type ManifestAction = z.infer<typeof manifestActionSchema>;
 
+/**
+ * Zeichen eines Tags: wie Git sie in Ref-Namen erlaubt, enger gefasst.
+ * Buchstabe oder Ziffer am Anfang, damit ein Tag nie als Option an `git`
+ * geht (`--upload-pack=...`); kein `..`, kein `@{`, kein Leerzeichen.
+ */
+const GIT_TAG = /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/;
+
+/**
+ * Warum eine Git-URL als Quelle nicht taugt, oder `null`. Zugangsdaten in der
+ * URL (`https://user:token@host/...`) waeren ein Secret im Manifest
+ * (CLAUDE.md 6) und landeten in Logs und im Katalog.
+ */
+function gitUrlProblem(git: string): string | null {
+  if (/\s/.test(git)) return 'the git URL must not contain whitespace';
+  if (git.startsWith('git@')) {
+    return /^git@[A-Za-z0-9.-]+:[A-Za-z0-9._\/~-]+$/.test(git)
+      ? null
+      : 'expected git@<host>:<path>';
+  }
+  // Die Form `https://` oder `git@` prueft die Regex am Feld.
+  if (!git.startsWith('https://')) return null;
+  let url: URL;
+  try {
+    url = new URL(git);
+  } catch {
+    return 'the git URL is not a valid URL';
+  }
+  // Auch ein leeres `@` (`https://@host`) zaehlt: Der Teil vor dem Host ist
+  // der Platz fuer Zugangsdaten und bleibt leer.
+  if (url.username !== '' || url.password !== '' || git.slice(8).split('/')[0]?.includes('@')) {
+    return 'the git URL must not contain credentials (user:token@); the platform supplies access';
+  }
+  return null;
+}
+
 /** Die Quelle: Git-URL und Tag. Ein Branch ist keine Quelle — Deploys sind an einen Tag gebunden. */
 export const manifestSourceSchema = z
   .object({
@@ -283,8 +429,26 @@ export const manifestSourceSchema = z
       .string()
       .min(1)
       .max(500)
-      .regex(/^(https:\/\/|git@)/, 'expected an https:// or git@ URL'),
-    tag: z.string().min(1).max(128),
+      .regex(/^(https:\/\/|git@)/, 'expected an https:// or git@ URL')
+      .superRefine((git, ctx) => {
+        const problem = gitUrlProblem(git);
+        if (problem !== null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+      }),
+    tag: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(GIT_TAG, 'expected a git tag of [A-Za-z0-9._/-], starting with a letter or digit')
+      .refine(
+        (tag) =>
+          !tag.includes('..') &&
+          !tag.includes('//') &&
+          !tag.endsWith('/') &&
+          !tag.endsWith('.') &&
+          !tag.endsWith('.lock') &&
+          !tag.split('/').some((part) => part.startsWith('.')),
+        { message: 'not a valid git tag name' },
+      ),
   })
   .strict();
 export type ManifestSource = z.infer<typeof manifestSourceSchema>;
@@ -293,7 +457,7 @@ export const appManifestSchema = z
   .object({
     /** Version des Manifest-Formats selbst, nicht der App. */
     manifestVersion: z.literal(1),
-    name: slugSchema,
+    name: appNameSchema,
     displayName: z.string().min(1).max(64),
     description,
     category: categorySchema,

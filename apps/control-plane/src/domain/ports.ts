@@ -837,6 +837,20 @@ export interface RepositoryBackend {
    * sie nennen Variablen, nie ihre Werte.
    */
   setup(): RepositorySetup;
+  /**
+   * Laeuft dieser Anschluss auf demselben Rechner wie die Control Plane, so
+   * dass ein Aufrufer statt `checkout` eine Arbeitskopie per Pfad nennen darf
+   * (`requestDeploy.repoDir`)? Nur der lokale Anschluss setzt das. Fehlt der
+   * Wert, gilt nein: Auf einem Server wuerde das Gate sonst einen Pfad
+   * pruefen, den der Aufrufer waehlt, statt des Commits aus dem Register.
+   */
+  readonly acceptsCallerWorkingCopy?: boolean;
+  /**
+   * Gehoert diese Git-URL zur konfigurierten Ablage (Host und Organisation)?
+   * Fuer `create_app` mit eigener Quelle. Fehlt die Methode, nimmt die Domaene
+   * keine eigene Quelle an (Default-Deny).
+   */
+  ownsRepository?(gitUrl: string): boolean;
   createFromTemplate(spec: NewRepositorySpec): Promise<CreatedRepository>;
   /**
    * Holt genau einen Commit als Arbeitskopie auf die Platte der Control Plane,

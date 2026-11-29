@@ -7,22 +7,16 @@ import { viewerId } from '@/lib/viewer';
 export const dynamic = 'force-dynamic';
 
 export default async function FavoritesPage() {
-  let pages: PageSummary[] = [];
-  let failed: boolean | { title: string; description: string } = false;
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
   const viewer = await viewerId();
-  if (viewer === undefined) {
-    // Favoriten gehoeren einer Person; ohne gepruefte Identitaet gibt es keine.
-    failed = {
-      title: 'Favorites are not available',
-      description: 'Your sign-in could not be confirmed. Reload the page.',
-    };
-  } else {
-    try {
-      pages = (await listFavorites(viewer)).pages;
-    } catch (error) {
-      console.error('[wiki] favorites:', error);
-      failed = true;
-    }
+  let pages: PageSummary[] = [];
+  let failed = false;
+  try {
+    pages = (await listFavorites(viewer)).pages;
+  } catch (error) {
+    console.error('[wiki] favorites:', error);
+    failed = true;
   }
 
   return (

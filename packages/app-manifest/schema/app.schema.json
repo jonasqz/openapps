@@ -9,9 +9,7 @@
     },
     "name": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 64,
-      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      "pattern": "^[a-z][a-z0-9-]{1,38}[a-z0-9]$"
     },
     "displayName": {
       "type": "string",
@@ -139,15 +137,12 @@
               },
               "app": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 64,
-                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                "pattern": "^[a-z][a-z0-9-]{1,38}[a-z0-9]$"
               },
               "name": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 128,
-                "pattern": "^[a-z0-9_.]+$"
+                "maxLength": 128
               }
             },
             "required": [
@@ -324,9 +319,7 @@
         "properties": {
           "app": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9-]{1,38}[a-z0-9]$"
           },
           "type": {
             "type": "string",
@@ -435,7 +428,8 @@
         "tag": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 128
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\/-]*$"
         }
       },
       "required": [

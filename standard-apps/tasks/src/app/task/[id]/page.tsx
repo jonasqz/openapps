@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { ToolNotFoundError } from '@openapps/sdk';
 import type { ReactNode } from 'react';
 import { Badge, Card, CardBody, CardHeader, EmptyState, ErrorState, PageHeader } from '@openapps/ui';
@@ -10,7 +11,6 @@ import { taskRef } from '@/lib/refs';
 import { ButtonLink, TextLink } from '@/components/links';
 import { CompleteButton, StatusSelect } from '@/components/StatusButtons';
 import { formatDate, formatDateTime } from '@/lib/format';
-import { currentUser } from '@/lib/me';
 import { getTask, type TaskDetail } from '@/lib/tasks';
 import { describeEvent, PRIORITY_LABELS, STATUS_LABELS } from '@/lib/workflow';
 
@@ -29,6 +29,9 @@ const STATUS_TONE = { todo: 'neutral', in_progress: 'primary', done: 'success' }
  * Plattform (`resolve_refs`, `list_backlinks`).
  */
 export default async function TaskPage({ params }: { params: Promise<{ id: string }> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  const user = await requireUser();
   const { id } = await params;
 
   let detail: TaskDetail | null = null;
@@ -65,8 +68,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   }
 
   const { task, comments, history } = detail;
-  const user = await currentUser();
-  const me = user?.email.toLowerCase() ?? null;
+  const me = user.email.toLowerCase();
 
   const facts: { label: string; value: ReactNode }[] = [
     {
@@ -78,14 +80,12 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
       value: (
         <div className="flex min-w-0 flex-col gap-2">
           <span className="[overflow-wrap:anywhere]">{task.assignee ?? 'Unassigned'}</span>
-          {user === null ? null : (
-            <AssignButtons
-              id={task.id}
-              title={task.title}
-              assigned={task.assignee !== null}
-              assignedToMe={task.assignee !== null && task.assignee.toLowerCase() === me}
-            />
-          )}
+          <AssignButtons
+            id={task.id}
+            title={task.title}
+            assigned={task.assignee !== null}
+            assignedToMe={task.assignee !== null && task.assignee.toLowerCase() === me}
+          />
         </div>
       ),
     },

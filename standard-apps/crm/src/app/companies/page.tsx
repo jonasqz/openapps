@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import type { ReactNode } from 'react';
 import { PageHeader, Table } from '@openapps/ui';
 import { ButtonLink, TextLink } from '@/components/links';
@@ -28,6 +29,9 @@ const toRow = (company: CompanyListItem): CompanyRow => ({
 });
 
 export default async function CompaniesPage() {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   let companies: CompanyListItem[] = [];
   let failed = false;
   try {

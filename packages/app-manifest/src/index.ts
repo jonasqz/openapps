@@ -36,11 +36,13 @@ export {
 } from './manifest.js';
 
 export {
+  appNameSchema,
   requestedGrantSchema,
   resourceKindSchema,
   resourceRefSchema,
   slugSchema,
   subjectKindSchema,
+  toolNameSchema,
   verbSchema,
   type RequestedGrant,
   type ResourceKind,
@@ -57,6 +59,15 @@ export {
   type ManifestIssue,
   type ManifestValidationResult,
 } from './validate.js';
+
+export {
+  APP_NAME_LIMITS,
+  APP_NAME_PATTERN,
+  isAppName,
+  isToolName,
+  TOOL_NAME_MAX_LENGTH,
+  TOOL_NAME_PATTERN,
+} from './names.js';
 
 export { APP_MANIFEST_SCHEMA_ID, appManifestJsonSchema } from './json-schema.js';
 

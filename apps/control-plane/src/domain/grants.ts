@@ -121,12 +121,31 @@ export async function grant(ctx: DomainContext, input: GrantInput): Promise<Gran
         grantedBy: `${input.actor.kind}:${input.actor.id}`,
       });
 
-      await syncDatabaseGrant(ctx, created, 'grant');
+      // Erst die Zeile, dann Postgres: Scheitert Postgres, steht kurz eine
+      // Zeile ohne Recht dort — das ist geschlossen, nicht offen. Die Zeile
+      // wird dann sofort widerrufen (nicht geloescht, damit das Audit
+      // stimmt), damit kein aktiver Eintrag ohne Recht stehen bleibt und ein
+      // zweiter Versuch nicht am Unique-Index scheitert.
+      try {
+        await syncDatabaseGrant(ctx, created, 'grant');
+      } catch (error) {
+        await ctx.grants
+          .revoke(created.id, GRANT_ROLLBACK_ACTOR, ctx.clock.now())
+          .catch((cause: unknown) => {
+            // Bleibt die Zeile aktiv, fehlt nur das Postgres-Recht: weiter
+            // geschlossen. Ein Widerruf von Hand raeumt sie auf.
+            console.error(`[grants] rollback of grant ${created.id} failed`, cause);
+          });
+        throw error;
+      }
 
       return { value: created, detail: { grantId: created.id } };
     },
   );
 }
+
+/** Wer im Audit als Widerrufender steht, wenn eine Freigabe zurueckgerollt wird. */
+export const GRANT_ROLLBACK_ACTOR = 'system:grant-rollback';
 
 export interface RevokeInput {
   readonly actor: Actor;
@@ -161,13 +180,20 @@ export async function revoke(ctx: DomainContext, input: RevokeInput): Promise<Gr
     async () => {
       await requireAuthorityOver(ctx, input.actor, target.resource, 'write');
 
+      // Erst Postgres, dann die Zeile. Scheitert Postgres, bleibt die Zeile
+      // aktiv und stimmt mit dem Recht in Postgres ueberein; der Widerruf
+      // laesst sich wiederholen. Scheitert danach die Zeile, ist das Recht
+      // in Postgres schon weg (geschlossen), und der naechste Versuch ist
+      // harmlos, weil REVOKE in Postgres idempotent ist. Andersherum stuende
+      // im Fehlerfall `revoked` in der Zeile, waehrend Postgres weiter
+      // SELECT erlaubt — und kein zweiter Widerruf faende die Zeile mehr.
+      await syncDatabaseGrant(ctx, target, 'revoke');
+
       const revoked = await ctx.grants.revoke(
         target.id,
         `${input.actor.kind}:${input.actor.id}`,
         ctx.clock.now(),
       );
-
-      await syncDatabaseGrant(ctx, revoked, 'revoke');
 
       // Ein Widerruf von `write` auf Apps wirkt auch auf Git (ADR 0026, 5):
       // Zugaenge, deren Halter nun kein `write` mehr hat, werden beim
@@ -251,13 +277,19 @@ async function syncDatabaseGrant(
   if (entry.resource.kind !== 'table' && entry.resource.kind !== 'view') return;
   if (entry.verb !== 'read') return; // Schreibzugriff zwischen Apps gibt es in v1 nicht.
 
+  // Beim Widerruf ist eine fehlende App kein Grund, die Zeile aktiv zu
+  // lassen: Ohne App-Zeile kennt die Control Plane weder Rolle noch Schema,
+  // es gibt in Postgres nichts, was sie zuruecknehmen koennte. Wuerde der
+  // Widerruf hier werfen, liesse sich die Zeile nie mehr schliessen.
   const grantee = await ctx.apps.findByName(entry.subject.id);
   if (grantee === null) {
+    if (direction === 'revoke') return;
     throw new NotFoundError(`App "${entry.subject.id}" does not exist`);
   }
   const { appName, objectName } = parseObjectResourceId(entry.resource.id);
   const owner = await ctx.apps.findByName(appName);
   if (owner === null) {
+    if (direction === 'revoke') return;
     throw new NotFoundError(`App "${appName}" does not exist`);
   }
 

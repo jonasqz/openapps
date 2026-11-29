@@ -1,3 +1,4 @@
+import { APP_NAME_PATTERN } from '@openapps/app-manifest/names';
 import type { PlatformUser } from './gateway.js';
 
 /**
@@ -26,8 +27,8 @@ export const AGENT_CALLER_PREFIX = 'agent:';
 export const APP_CALLER_EMAIL_DOMAIN = 'apps.invalid';
 export const AGENT_CALLER_EMAIL_DOMAIN = 'agents.invalid';
 
-/** App-Namen der Control Plane. */
-const APP_NAME = /^[a-z][a-z0-9-]{0,63}$/;
+/** App-Namen der Control Plane, eine Regel fuer alle (`@openapps/app-manifest/names`). */
+const APP_NAME = APP_NAME_PATTERN;
 /** Agent-Namen der Control Plane, mit etwas Luft. */
 const AGENT_NAME = /^[a-z0-9][a-z0-9_-]{0,127}$/;
 

@@ -25,6 +25,12 @@ export interface GitHubAppConfig {
 export interface GitHubConfig {
   readonly apiBaseUrl: string;
   /**
+   * Host der Git-URLs dieser Ablage, etwa `github.com`. Eine URL auf einem
+   * anderen Host weist der Adapter ab, bevor etwas das Netz sieht. Fehlt der
+   * Wert, gilt `github.com`.
+   */
+  readonly gitHost?: string;
+  /**
    * Token mit Schreibrecht auf die Organisation. Welcher Typ und welcher
    * Umfang: siehe README. Der Adapter prueft den Umfang nicht — er meldet,
    * was GitHub antwortet.
@@ -95,9 +101,11 @@ export function readGitHubEnv(env: GitHubEnv = process.env): GitHubEnvReading {
     return { config: null, missingStorage, missingApp, appProblem };
   }
 
+  const apiBaseUrl = (env.GITHUB_API_BASE_URL ?? 'https://api.github.com').replace(/\/+$/, '');
   return {
     config: {
-      apiBaseUrl: (env.GITHUB_API_BASE_URL ?? 'https://api.github.com').replace(/\/+$/, ''),
+      apiBaseUrl,
+      gitHost: gitHostFor(env.GITHUB_GIT_HOST),
       token: env.GITHUB_TOKEN ?? '',
       owner: env.GITHUB_OWNER ?? '',
       templateRepo: env.GITHUB_TEMPLATE_REPO ?? '',
@@ -121,6 +129,16 @@ export function gitHubConfigFromEnv(env: GitHubEnv = process.env): GitHubConfig 
     throw new Error(`env variable ${reading.missingStorage.join(', ')} is missing`);
   }
   return reading.config;
+}
+
+/**
+ * Der Git-Host: aus `GITHUB_GIT_HOST`, sonst `github.com`. Absichtlich nicht
+ * aus der API-Adresse geraten: Eine Instanz mit GitHub Enterprise setzt den
+ * Host ausdruecklich, und bis dahin weist der Adapter fremde Hosts ab.
+ */
+export function gitHostFor(explicit: string | undefined): string {
+  const configured = explicit?.trim().toLowerCase();
+  return configured === undefined || configured === '' ? 'github.com' : configured;
 }
 
 function present(env: GitHubEnv, key: string): boolean {

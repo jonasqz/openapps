@@ -58,14 +58,13 @@ services:
       # antworten dann "code storage is not connected".
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_OWNER: ${GITHUB_OWNER:-}
+      GITHUB_GIT_HOST: ${GITHUB_GIT_HOST:-github.com}
       GITHUB_TEMPLATE_REPO: ${GITHUB_TEMPLATE_REPO:-}
       GITHUB_REPO_PRIVATE: 'true'
       # Schreibzugang fuer Agents ueber eine GitHub App (ADR 0026). Leer: aus.
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
-
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 
       # Modelle der Plattform (ADR 0024), nur mit eigenem Schluessel des
       # Betreibers. Leer heisst: aus, jede Modell-Funktion `not_configured`.
@@ -122,7 +121,9 @@ services:
     restart: unless-stopped
     environment:
       # Der Superuser wird nur beim allerersten Start benutzt, um die Rolle der
-      # Control Plane anzulegen (postgres/10-owner.sh).
+      # Control Plane anzulegen (postgres/10-owner.sh). Danach nur noch ueber
+      # den lokalen Socket im Container; Anmeldungen ueber TCP weist
+      # postgres/30-superuser-local.sh ab (README, Abschnitt 9).
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?}
       POSTGRES_DB: postgres

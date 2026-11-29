@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { PageHeader } from '@openapps/ui';
 import { DealsTable, type DealRow, type StageFilter } from '@/components/DealsTable';
 import { ButtonLink } from '@/components/links';
@@ -37,6 +38,9 @@ export default async function DealsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const initialStage = stageFilter((await searchParams).stage);
   let deals: Deal[] = [];
   let failed = false;

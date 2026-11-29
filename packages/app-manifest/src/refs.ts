@@ -17,6 +17,8 @@
  * Schreibweise `@{app:typ:id}` (`@{tasks:task:42}`, `@{human:anna@example.com}`).
  */
 
+import { APP_NAME_PATTERN } from './names.js';
+
 /** Namen, die keine App tragen darf (ADR 0022 A, ADR 0023 A). */
 export const RESERVED_APP_NAMES: readonly string[] = Object.freeze([
   'platform',
@@ -40,7 +42,6 @@ export const REF_LIMITS = Object.freeze({
   extractDefault: 200,
 });
 
-const APP_NAME = /^[a-z][a-z0-9-]{1,38}[a-z0-9]$/;
 const TYPE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const ID = /^[A-Za-z0-9._~-]+$/;
 const EMAIL = /^[^@\s,:;<>"{}()[\]\\]+@[^@\s,:;<>"{}()[\]\\]+$/;
@@ -69,7 +70,7 @@ export type ParsedRef = ObjectRef | SubjectRef;
 
 /** Ist das ein App-Name, der in einem Verweis stehen darf? */
 export function isRefAppName(value: string): boolean {
-  return APP_NAME.test(value) && !RESERVED_APP_NAMES.includes(value);
+  return APP_NAME_PATTERN.test(value) && !RESERVED_APP_NAMES.includes(value);
 }
 
 /** Ist das ein Typ-Slug fuer Objekte (`task`, `deal`, `next-step`)? */

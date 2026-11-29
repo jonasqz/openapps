@@ -51,6 +51,10 @@ export function createGitHubRepositoryBackend(
   config: GitHubConfig,
   options: GitHubBackendOptions = {},
 ): RepositoryBackend {
+  const gitHost = (config.gitHost ?? 'github.com').toLowerCase();
+  /** `owner/name`, nur fuer URLs auf dem konfigurierten Host. */
+  const slugOf = (gitUrl: string): string => repositorySlug(gitUrl, gitHost);
+
   async function send(
     path: string,
     init: { method: string; body?: unknown; bearer?: string },
@@ -72,16 +76,14 @@ export function createGitHubRepositoryBackend(
     const response = await send(path, init);
 
     if (!response.ok) {
-      const text = await response.text().catch(() => '');
+      const reason = await upstreamReason(response);
       // Der haeufigste Fall im Betrieb: der Token hat nicht genug Rechte.
       // Die Meldung sagt das, statt „403" zu sein.
       const hint =
         response.status === 403 || response.status === 404
           ? ': does the token have write access to the organisation and read access to the template?'
           : '';
-      throw new Error(
-        `repo backend answered ${String(response.status)}: ${text.slice(0, 500)}${hint}`,
-      );
+      throw new Error(`repo backend answered ${String(response.status)}${reason}${hint}`);
     }
     return (await response.json()) as T;
   }
@@ -119,6 +121,20 @@ export function createGitHubRepositoryBackend(
   }
 
   return {
+    /**
+     * Nur Repos auf dem konfigurierten Host und in der konfigurierten
+     * Organisation. Eine fremde Quelle wuerde die Plattform sonst mit ihrem
+     * eigenen Token lesen und bauen.
+     */
+    ownsRepository(gitUrl: string): boolean {
+      try {
+        const [owner] = slugOf(gitUrl).split('/');
+        return owner !== undefined && owner.toLowerCase() === config.owner.toLowerCase();
+      } catch {
+        return false;
+      }
+    },
+
     setup(): RepositorySetup {
       return {
         connected: true,
@@ -146,7 +162,7 @@ export function createGitHubRepositoryBackend(
           `git write access for agents is not set up. ${options.appNote ?? missingAppDetail(APP_VARIABLES)}`,
         );
       }
-      const [owner, repo] = repositorySlug(gitUrl).split('/');
+      const [owner, repo] = slugOf(gitUrl).split('/');
       if (
         owner === undefined ||
         repo === undefined ||
@@ -160,9 +176,9 @@ export function createGitHubRepositoryBackend(
         body: { repositories: [repo], permissions: { contents: 'write' } },
       });
       if (!response.ok) {
-        const text = await response.text().catch(() => '');
+        const reason = await upstreamReason(response);
         throw new Error(
-          `repo backend did not issue write access (${String(response.status)}): ${text.slice(0, 300)}: ` +
+          `repo backend did not issue write access (${String(response.status)})${reason}: ` +
             'is the GitHub App installed on this repo with Contents: read and write?',
         );
       }
@@ -193,7 +209,7 @@ export function createGitHubRepositoryBackend(
      * den die Domaene ins Audit-Log schreibt.
      */
     async tagRelease(input: ReleaseTagRequest): Promise<ReleaseTagResult> {
-      const slug = repositorySlug(input.gitUrl);
+      const slug = slugOf(input.gitUrl);
       if (!/^[0-9a-f]{7,40}$/i.test(input.gitSha)) {
         throw new Error(`"${input.gitSha}" is not a commit hash`);
       }
@@ -212,9 +228,9 @@ export function createGitHubRepositoryBackend(
             '; tags are never moved',
         );
       }
-      const text = await created.text().catch(() => '');
+      const reason = await upstreamReason(created);
       throw new Error(
-        `repo backend did not set tag ${input.tag} (${String(created.status)}): ${text.slice(0, 300)}`,
+        `repo backend did not set tag ${input.tag} (${String(created.status)})${reason}`,
       );
     },
 
@@ -249,7 +265,7 @@ export function createGitHubRepositoryBackend(
      * Historie und keinen Token in einer Remote-URL.
      */
     async checkout(request: RepositoryCheckoutRequest): Promise<RepositoryCheckout> {
-      const slug = repositorySlug(request.gitUrl);
+      const slug = slugOf(request.gitUrl);
       if (!/^[0-9a-f]{7,40}$/i.test(request.gitSha)) {
         throw new Error(`"${request.gitSha}" is not a commit hash`);
       }
@@ -264,10 +280,10 @@ export function createGitHubRepositoryBackend(
         signal: AbortSignal.timeout(config.checkoutTimeoutMs),
       });
       if (!response.ok) {
-        const text = await response.text().catch(() => '');
+        const reason = await upstreamReason(response);
         throw new Error(
           `repo backend did not return commit ${request.gitSha} of ${slug} ` +
-            `(${String(response.status)}): ${text.slice(0, 300)}: is the commit pushed, ` +
+            `(${String(response.status)})${reason}: is the commit pushed, ` +
             'and does the token have read access to the repo contents?',
         );
       }
@@ -333,21 +349,47 @@ export function appJwt(app: Pick<GitHubAppConfig, 'appId' | 'privateKey'>, now: 
 
 /**
  * `owner/name` aus einer Git-URL. Nur diese Form geht an die API — eine URL,
- * die auf einen anderen Host zeigt, wird nicht „irgendwie" aufgeloest.
+ * die auf einen anderen Host zeigt, wird nicht „irgendwie" aufgeloest. Mit
+ * `expectedHost` wird jede URL abgewiesen, deren Host ein anderer ist; sonst
+ * liefe `https://fremd.example/acme/crm` als `acme/crm` gegen unsere API.
  */
-export function repositorySlug(gitUrl: string): string {
-  const match = /^(?:https:\/\/[^/]+\/|git@[^:]+:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(
+export function repositorySlug(gitUrl: string, expectedHost?: string): string {
+  const match = /^(?:https:\/\/([^/@]+)\/|git@([^:/@]+):)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(
     gitUrl.trim(),
   );
   const dots = (part: string | undefined): boolean => part === '.' || part === '..';
+  const host = (match?.[1] ?? match?.[2])?.toLowerCase();
+  const owner = match?.[3];
+  const name = match?.[4];
   if (
-    match === null ||
-    match[1] === undefined ||
-    match[2] === undefined ||
-    dots(match[1]) ||
-    dots(match[2])
+    host === undefined ||
+    owner === undefined ||
+    name === undefined ||
+    dots(owner) ||
+    dots(name)
   ) {
     throw new Error(`"${gitUrl}" is not a repo URL of the form https://host/owner/name(.git)`);
   }
-  return `${match[1]}/${match[2]}`;
+  if (expectedHost !== undefined && host !== expectedHost.toLowerCase()) {
+    throw new Error(`"${gitUrl}" is not on the configured repo host ${expectedHost}`);
+  }
+  return `${owner}/${name}`;
+}
+
+/**
+ * Was vom Fehlertext des Anbieters in eine Meldung darf: nur sein Feld
+ * `message`, gekuerzt und ohne Steuerzeichen. Der Rest des Bodys bleibt
+ * draussen, damit nichts Unerwartetes bis zum Aufrufer durchreicht.
+ */
+async function upstreamReason(response: Response): Promise<string> {
+  const text = await response.text().catch(() => '');
+  let message: unknown;
+  try {
+    message = (JSON.parse(text) as { message?: unknown }).message;
+  } catch {
+    return '';
+  }
+  if (typeof message !== 'string' || message.trim() === '') return '';
+  // Steuerzeichen gezielt entfernen: eine Meldung bleibt eine Zeile.
+  return `: ${message.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200)}`;
 }

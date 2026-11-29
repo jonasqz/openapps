@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { ContactsList, type ContactListRow } from '@/components/ContactsList';
 import { listCompanies, listContacts, type CompanyListItem, type Contact } from '@/lib/crm';
 import { ContactsListArgs } from '@/lib/schemas';
@@ -14,6 +15,9 @@ export default async function ContactsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const raw = await searchParams;
   const q = typeof raw.q === 'string' ? raw.q : '';
   const firma = typeof raw.company === 'string' ? raw.company : '';

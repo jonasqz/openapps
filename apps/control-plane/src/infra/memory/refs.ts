@@ -25,7 +25,13 @@ export function createMemoryRefRepository(): MemoryRefRepository {
     },
     async replace(input) {
       const current = sources.get(input.source);
-      if (current !== undefined && current.updatedAt.getTime() > input.updatedAt.getTime()) {
+      // Wie `src/infra/pg/refs.ts`: Eine Quelle gehoert der App, die sie
+      // zuerst gemeldet hat. Meldet eine andere App dieselbe Quelle, aendert
+      // das nichts — sonst koennte App B die Verweise von App A ueberschreiben.
+      if (
+        current !== undefined &&
+        (current.app !== input.app || current.updatedAt.getTime() > input.updatedAt.getTime())
+      ) {
         return { status: 'stale' };
       }
       const previous = current?.targets ?? [];

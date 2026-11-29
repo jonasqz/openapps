@@ -241,15 +241,27 @@ export async function getDocument(
  * Erfolg. Dokumente einer Quell-App werden hier nicht geloescht: Sie gehoeren
  * der Quelle, und deren naechster Stand braechte sie zurueck. Entfernt werden
  * sie in der Quell-App (`documents.remove`).
+ *
+ * Dieselbe Sichtbarkeit wie `documents.get`: Ein Dokument, das der Aufrufer
+ * nicht sehen darf, gibt es fuer ihn nicht (404, dieselbe Meldung wie fuer
+ * eine unbekannte Id). Erst fuer ein sichtbares Dokument einer Quell-App
+ * nennt die Meldung die App; die darf er ohnehin lesen.
  */
-export async function deleteDocument(id: string): Promise<{ id: string; deleted: true }> {
-  const owned = await query<{ source_app: string }>(
-    `select source_app from documents
-      where id = $1::uuid and deleted_at is null and source_app is not null`,
-    [id],
+export async function deleteDocument(
+  id: string,
+  visibility: Visibility,
+): Promise<{ id: string; deleted: true }> {
+  const visible = await query<{ source_app: string | null }>(
+    `select d.source_app from documents d
+      where d.id = $1::uuid and d.deleted_at is null
+        and ${visibleIn('$2')}`,
+    [id, visibleSourceApps(visibility)],
   );
-  const owner = owned[0]?.source_app;
-  if (owner !== undefined) {
+  if (visible[0] === undefined) {
+    throw new ToolNotFoundError(`Document ${id} does not exist or has already been deleted`);
+  }
+  const owner = visible[0].source_app;
+  if (owner !== null) {
     throw new ToolInputError(
       `Document ${id} comes from the app "${owner}" and is kept up to date by it. Remove or archive it there.`,
     );

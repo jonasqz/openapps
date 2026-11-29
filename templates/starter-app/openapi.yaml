@@ -19,16 +19,27 @@ servers:
         default: /starter-app
         description: Path of the app, byte-identical to OPENAPPS_APP_BASE_PATH.
 paths:
-  /items:
-    get:
+  # Every tool is one POST to /tools/<tool name from app.json>, served by
+  # `createToolRoute` in src/app/api/tools/[tool]/route.ts. That is the only
+  # path the platform calls (MCP and other apps); do not add a second REST
+  # route for the same function.
+  /tools/items.list:
+    post:
       operationId: listItems
       summary: Lists items
       x-openapps-verb: read
-      parameters:
-        - in: query
-          name: q
-          schema: { type: string }
-          description: Free-text filter
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                q:
+                  type: string
+                  maxLength: 200
+                  description: Free-text filter on the title, matched literally
       responses:
         '200':
           description: List
@@ -41,7 +52,9 @@ paths:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/Item' }
+        '400': { description: The arguments do not fit the tool }
         '401': { description: Not a valid gateway request }
+  /tools/items.create:
     post:
       operationId: createItem
       summary: Creates an item
@@ -52,12 +65,16 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ItemInput' }
       responses:
-        '201':
+        '200':
           description: Created
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Item' }
-        '400': { description: Validation failed }
+              schema:
+                type: object
+                required: [item]
+                properties:
+                  item: { $ref: '#/components/schemas/Item' }
+        '400': { description: The arguments do not fit the tool }
         '401': { description: Not a valid gateway request }
 components:
   schemas:

@@ -49,8 +49,10 @@ services:
       - '--accesslog=true'
       - '--accesslog.fields.headers.defaultMode=drop'
     ports:
-      - '${OPENAPPS_HTTPS_PORT:-8443}:443'
-      - '${OPENAPPS_HTTP_PORT:-8080}:80'
+      # Nur auf dem Loopback des Hosts, wie in infra/lokal: der Nachweis
+      # braucht kein Gateway, das aus dem LAN erreichbar ist.
+      - '127.0.0.1:${OPENAPPS_HTTPS_PORT:-8443}:443'
+      - '127.0.0.1:${OPENAPPS_HTTP_PORT:-8080}:80'
       # Die Traefik-API nur auf dem Loopback des Hosts. Im Dauerbetrieb kann
       # dieses Mapping entfallen: die Control Plane erreicht die API im
       # Gateway-Netz unter http://traefik:8080.

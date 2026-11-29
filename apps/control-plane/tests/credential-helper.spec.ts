@@ -87,6 +87,7 @@ describe('git-credential-openapps', () => {
       username: 'x-access-token',
       password: 'ghs_git_token_nur_im_test',
       expiresAt: '2026-11-29T12:00:00.000Z',
+      host: 'github.com',
     });
 
     const result = await runHelper(['crm', 'get'], {
@@ -162,6 +163,75 @@ describe('git-credential-openapps', () => {
           OPENAPPS_TOKEN: AGENT_TOKEN,
         },
         'protocol=https\nhost=github.com\nusername=x\npassword=y\n\n',
+      );
+      expect(result).toEqual({ code: 0, stdout: '', stderr: '' });
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it('fragt Git fuer einen anderen Host (Submodul, untergeschobener Fetch): kein Token', async () => {
+    const { url } = await platform(200, {
+      username: 'x-access-token',
+      password: 'ghs_git_token_nur_im_test',
+      host: 'github.com',
+    });
+    for (const input of [
+      'protocol=https\nhost=evil.example.com\n\n',
+      'protocol=https\nhost=github.com.evil.example.com\n\n',
+      'protocol=https\nhost=github.com:8443\n\n',
+    ]) {
+      const result = await runHelper(
+        ['crm', 'get'],
+        { OPENAPPS_MCP_URL: url, OPENAPPS_TOKEN: AGENT_TOKEN },
+        input,
+      );
+      expect(result.code).toBe(0);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).not.toContain('ghs_git_token_nur_im_test');
+      expect(result.stderr).not.toContain(AGENT_TOKEN);
+      expect(result.stderr).toContain('no credential given');
+    }
+  });
+
+  it('gleicher Host in anderer Schreibweise bekommt den Zugang', async () => {
+    const { url } = await platform(200, {
+      username: 'x-access-token',
+      password: 'ghs_git_token_nur_im_test',
+      host: 'github.com',
+    });
+    const result = await runHelper(
+      ['crm', 'get'],
+      { OPENAPPS_MCP_URL: url, OPENAPPS_TOKEN: AGENT_TOKEN },
+      'protocol=https\nhost=GitHub.com\n\n',
+    );
+    expect(result.stdout).toContain('password=ghs_git_token_nur_im_test');
+  });
+
+  it('nennt die Plattform keinen Host, gibt der Helper nichts heraus', async () => {
+    const { url } = await platform(200, {
+      username: 'x-access-token',
+      password: 'ghs_git_token_nur_im_test',
+      host: null,
+    });
+    const result = await runHelper(['crm', 'get'], {
+      OPENAPPS_MCP_URL: url,
+      OPENAPPS_TOKEN: AGENT_TOKEN,
+    });
+    expect(result.stdout).toBe('');
+    expect(result.stderr).not.toContain('ghs_git_token_nur_im_test');
+  });
+
+  it('ohne Host oder ohne Protokoll in der Anfrage von Git: keine Anfrage an die Plattform', async () => {
+    const { url, seen } = await platform(200, {});
+    for (const input of [
+      'protocol=https\n\n',
+      'host=github.com\n\n',
+      'protocol=http\nhost=github.com\n\n',
+    ]) {
+      const result = await runHelper(
+        ['crm', 'get'],
+        { OPENAPPS_MCP_URL: url, OPENAPPS_TOKEN: AGENT_TOKEN },
+        input,
       );
       expect(result).toEqual({ code: 0, stdout: '', stderr: '' });
     }

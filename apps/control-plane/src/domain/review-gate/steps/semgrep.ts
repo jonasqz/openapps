@@ -20,19 +20,71 @@ export function semgrepStep(process: ScannerProcess): ReviewStep {
     kind: 'deterministic',
     async run(input: ReviewInput): Promise<StepResult> {
       const output = await process.run({ repoDir: input.repoDir });
-      const findings = parseSemgrepReport(output.stdout);
-      // semgrep: 0 = sauber, 1 = Funde, >1 = Scanner-Fehler.
+      const step = { step: SEMGREP_STEP, kind: 'deterministic' as const };
+
+      // Kein verwertbarer Lauf (Zeitgrenze, Signal, Repo-Konfiguration):
+      // blockiert, ohne den Bericht anzusehen. Ein halber Bericht nach einem
+      // Abbruch ist kein Nachweis.
+      if (output.failure !== undefined) {
+        return {
+          ...step,
+          findings: [],
+          error: `semgrep did not run to completion: ${output.failure}`,
+        };
+      }
+      // 0 = gelaufen (ohne `--error` auch mit Funden), 1 = Funde. Alles
+      // andere heisst: der Scanner selbst ist gescheitert, und das blockiert.
       if (output.exitCode !== 0 && output.exitCode !== 1) {
         return {
-          step: SEMGREP_STEP,
-          kind: 'deterministic',
-          findings,
+          ...step,
+          findings: safeParse(output.stdout),
           error: `semgrep exited with code ${output.exitCode}: ${output.stderr ?? ''}`.trim(),
         };
       }
-      return { step: SEMGREP_STEP, kind: 'deterministic', findings };
+      // Ab hier lief der Scanner durch. Unser Aufruf schreibt immer einen
+      // JSON-Bericht; fehlt er oder ist er unlesbar, ist das ein Fehler und
+      // kein „nichts gefunden".
+      if (output.stdout.trim() === '') {
+        return {
+          ...step,
+          findings: [],
+          error: `semgrep exited with code ${output.exitCode} but wrote no report`,
+        };
+      }
+      let findings: readonly Finding[];
+      try {
+        findings = parseSemgrepReport(output.stdout);
+      } catch (cause) {
+        return {
+          ...step,
+          findings: [],
+          error: `semgrep exited with code ${output.exitCode}: ${reason(cause)}`,
+        };
+      }
+      // Code 1 heisst „Funde". Ohne einen einzigen im Bericht ist das ein
+      // Widerspruch, und der blockiert.
+      if (output.exitCode === 1 && findings.length === 0) {
+        return {
+          ...step,
+          findings,
+          error: 'semgrep exited with code 1 but its report lists no findings',
+        };
+      }
+      return { ...step, findings };
     },
   };
+}
+
+function safeParse(stdout: string): readonly Finding[] {
+  try {
+    return parseSemgrepReport(stdout);
+  } catch {
+    return [];
+  }
+}
+
+function reason(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
 export function parseSemgrepReport(stdout: string): readonly Finding[] {

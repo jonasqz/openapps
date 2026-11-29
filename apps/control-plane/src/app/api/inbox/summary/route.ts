@@ -5,13 +5,15 @@
 
 import { handleInboxSummary } from '../../../../lib/agents-http';
 import { readEnv } from '../../../../lib/env';
+import { withSessionWriteGuard } from '../../../../lib/http';
 import { domainContext } from '../../../../lib/runtime';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-export async function POST(request: Request): Promise<Response> {
-  return handleInboxSummary(domainContext(), request, {
-    controlPlaneHost: readEnv().controlPlaneHost,
-  });
-}
+export const POST = withSessionWriteGuard(
+  async (request: Request): Promise<Response> =>
+    handleInboxSummary(domainContext(), request, {
+      controlPlaneHost: readEnv().controlPlaneHost,
+    }),
+);

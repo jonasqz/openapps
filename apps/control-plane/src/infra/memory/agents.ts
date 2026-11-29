@@ -132,6 +132,12 @@ export function createMemoryAgentRuns(options?: { now?: () => Date }): MemoryAge
     async update(id, patch) {
       const run = runs.get(id);
       if (run === undefined) throw new NotFoundError(`agent run "${id}" does not exist`);
+      // Wie in Postgres: Ein abgeschlossener Lauf bleibt, wie er ist, und ein
+      // Abschluss setzt `running` voraus. Sonst ueberschrieben sich der
+      // Ablauf-Sweep und ein spaet fertig werdender Worker gegenseitig.
+      const finishing = patch.status === 'succeeded' || patch.status === 'failed';
+      const closed = run.status === 'succeeded' || run.status === 'failed';
+      if (closed || (finishing && run.status !== 'running')) return run;
       const updated: AgentRun = {
         ...run,
         ...Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)),

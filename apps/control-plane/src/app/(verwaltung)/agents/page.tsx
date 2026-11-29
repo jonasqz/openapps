@@ -16,6 +16,7 @@ import type { AgentIdentity } from '../../../domain/types';
 import { currentActorOrNull } from '../../../lib/actor';
 import { domainContext } from '../../../lib/runtime';
 import { publicMcpUrl } from '../../../lib/loslegen';
+import { publicErrorMessage } from '../../../lib/http';
 import { CreateAgentForm } from './create-agent-form';
 import { PageHeader } from '../page-header';
 
@@ -64,7 +65,7 @@ export default async function AgentsPage() {
   try {
     agents = await listAgentIdentities(domainContext(), { actor });
   } catch (error) {
-    failure = error instanceof Error ? error.message : 'unknown error';
+    failure = publicErrorMessage(error, 'page:agents');
   }
 
   // Die Adresse, unter der ein Agent den Plattform-MCP erreicht (dieselbe wie

@@ -125,8 +125,10 @@ describe('getReadableApps: was null geben muss', () => {
   });
 
   it('mit einem signierten, aber unbrauchbaren Inhalt', () => {
-    const bad = Buffer.from(JSON.stringify({ v: 1, apps: ['Wiki!'] })).toString('base64url');
+    const bad = Buffer.from(JSON.stringify({ v: 1, apps: [42] })).toString('base64url');
     expect(getReadableApps(headers({ value: bad }), OPTIONS)).toBeNull();
+    const notAList = Buffer.from(JSON.stringify({ v: 1, apps: 'wiki' })).toString('base64url');
+    expect(getReadableApps(headers({ value: notAList }), OPTIONS)).toBeNull();
     const wrongVersion = Buffer.from(JSON.stringify({ v: 2, apps: [] })).toString('base64url');
     expect(getReadableApps(headers({ value: wrongVersion }), OPTIONS)).toBeNull();
   });
@@ -143,6 +145,20 @@ describe('getReadableApps: was durchgeht', () => {
 
   it('eine leere, signierte Liste ist eine Liste, nicht null', () => {
     expect(getReadableApps(headers({ apps: [] }), OPTIONS)).toEqual([]);
+  });
+
+  it('verwirft einen ungueltigen Namen einzeln, ohne eine App hinzuzufuegen', () => {
+    // Signiert von der Plattform: Der Rest der Liste bleibt lesbar, der
+    // ungueltige Eintrag oeffnet nichts.
+    const apps = ['wiki', 'Wiki!', '9x', 'ab', 'crm'];
+    expect(getReadableApps(headers({ apps }), OPTIONS)).toEqual(['wiki', 'crm']);
+    expect(decodeReadableApps(encodeReadableApps(['Wiki!']))).toEqual([]);
+  });
+
+  it('eine nachtraeglich erweiterte Liste scheitert trotzdem an der Signatur', () => {
+    const h = headers({ apps: ['wiki'] });
+    h[READABLE_APPS_HEADER] = encodeReadableApps(['wiki', 'crm', 'Wiki!']);
+    expect(getReadableApps(h, OPTIONS)).toBeNull();
   });
 
   it('entfernt doppelte Namen', () => {

@@ -1,8 +1,8 @@
+import { requireUser } from '@openapps/sdk/next';
 import { ErrorState } from '@openapps/ui';
 import { TextLink } from '@/components/links';
 import { TaskForm } from '@/components/TaskForm';
 import { parseFilters, type SearchParams } from '@/lib/filters';
-import { currentUser } from '@/lib/me';
 import { listProjects, type Project } from '@/lib/projects';
 import { acceptedSource } from '@/lib/refs';
 import { titleFromExcerpt } from '@/lib/tasks';
@@ -24,11 +24,13 @@ function single(value: string | string[] | undefined): string {
  * `tasks.create_from_ref`, unter der Identitaet der Person.
  */
 export default async function NewTaskPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  const user = await requireUser();
   const params = await searchParams;
   const { project } = parseFilters(params);
   const sourceRef = acceptedSource(single(params.ref));
   const excerpt = sourceRef === null ? '' : single(params.excerpt).slice(0, 2000);
-  const user = await currentUser();
   let projects: Project[] = [];
   let failed = false;
   try {
@@ -55,7 +57,7 @@ export default async function NewTaskPage({ searchParams }: { searchParams: Prom
         {...(sourceRef === null ? {} : { sourceRef })}
         initialValues={{
           title: sourceRef === null ? '' : titleFromExcerpt(excerpt),
-          assignee: user?.email.toLowerCase() ?? '',
+          assignee: user.email.toLowerCase(),
           dueDate: '',
           priority: 'medium',
           status: 'todo',

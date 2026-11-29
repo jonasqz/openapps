@@ -1,3 +1,4 @@
+import { requireUser } from '@openapps/sdk/next';
 import { ErrorState } from '@openapps/ui';
 import { StageForm } from '@/components/forms/StageForm';
 import { TextLink } from '@/components/links';
@@ -10,6 +11,9 @@ export default async function DealStagePage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  // Zuerst die Signatur des Gateways, vor jeder Abfrage und ausserhalb des
+  // try: ohne sie keine Daten, auch nicht fuer einen Container im selben Netz.
+  await requireUser();
   const dealId = param(await searchParams, 'deal');
   let options: Option[] | null = null;
   try {

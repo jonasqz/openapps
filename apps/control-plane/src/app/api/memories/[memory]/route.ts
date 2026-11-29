@@ -2,6 +2,7 @@
 
 import { handleForget } from '../../../../lib/agents-http';
 import { readEnv } from '../../../../lib/env';
+import { withSessionWriteGuard } from '../../../../lib/http';
 import { domainContext } from '../../../../lib/runtime';
 
 export const dynamic = 'force-dynamic';
@@ -11,9 +12,11 @@ interface RouteParams {
   readonly params: Promise<{ readonly memory: string }>;
 }
 
-export async function DELETE(request: Request, { params }: RouteParams): Promise<Response> {
-  const { memory } = await params;
-  return handleForget(domainContext(), request, memory, {
-    controlPlaneHost: readEnv().controlPlaneHost,
-  });
-}
+export const DELETE = withSessionWriteGuard(
+  async (request: Request, { params }: RouteParams): Promise<Response> => {
+    const { memory } = await params;
+    return handleForget(domainContext(), request, memory, {
+      controlPlaneHost: readEnv().controlPlaneHost,
+    });
+  },
+);

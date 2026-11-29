@@ -283,8 +283,7 @@ describe('Deploy kommt nicht am Gate vorbei', () => {
         actor: admin,
         appIdOrName: app.name,
         version: '1.0.0',
-        gitSha: 'abcdef1',
-        repoDir: '/tmp/mit-secret',
+        gitSha: 'abcdef1000000000000000000000000000000000',
         codeFacts: { tables: ['items'], tools: ['mit-secret.list'], envVars: [] },
       }),
     ).rejects.toBeInstanceOf(ReviewBlockedError);
@@ -318,8 +317,7 @@ describe('Deploy kommt nicht am Gate vorbei', () => {
       actor: admin,
       appIdOrName: app.name,
       version: '1.0.0',
-      gitSha: 'abcdef1',
-      repoDir: '/tmp/sauber',
+      gitSha: 'abcdef1000000000000000000000000000000000',
       uiActions: ['sauber.list'],
       codeFacts: { tables: ['items'], tools: ['sauber.list'], envVars: [] },
     });

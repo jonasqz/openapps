@@ -8,6 +8,7 @@
  */
 
 import { NotFoundError } from '../../domain/errors';
+import { conflictOnUnique } from './errors';
 import type {
   AgentIdentityRepository,
   AppRepository,
@@ -89,21 +90,25 @@ function toApp(row: AppRow): App {
 export function createAppRepository(db: Queryable): AppRepository {
   return {
     async create(input: NewApp): Promise<App> {
-      const { rows } = await db.query<AppRow>(
-        `INSERT INTO apps (name, display_name, category, manifest, source, schema_name, db_role, created_by, primary_domain)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING ${APP_COLUMNS}`,
-        [
-          input.name,
-          input.displayName,
-          input.category,
-          JSON.stringify(input.manifest),
-          JSON.stringify(input.source),
-          input.schemaName,
-          input.dbRole,
-          input.createdBy,
-          input.primaryDomain ?? null,
-        ],
+      // Name, Schema und Rolle sind eindeutig (Migration 0001); sie folgen
+      // alle aus dem Namen, also ist jede Verletzung derselbe Konflikt.
+      const { rows } = await conflictOnUnique(`App "${input.name}" already exists`, () =>
+        db.query<AppRow>(
+          `INSERT INTO apps (name, display_name, category, manifest, source, schema_name, db_role, created_by, primary_domain)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           RETURNING ${APP_COLUMNS}`,
+          [
+            input.name,
+            input.displayName,
+            input.category,
+            JSON.stringify(input.manifest),
+            JSON.stringify(input.source),
+            input.schemaName,
+            input.dbRole,
+            input.createdBy,
+            input.primaryDomain ?? null,
+          ],
+        ),
       );
       return toApp(must(rows, 'app could not be created'));
     },
@@ -130,12 +135,16 @@ export function createAppRepository(db: Queryable): AppRepository {
       return rows.map(toApp);
     },
     async setDeploymentPointers(appId, currentId, previousId) {
-      await db.query(
+      // Wie im Speicher: Eine unbekannte App ist ein Fehler, kein stilles
+      // Nichts. Sonst stuende ein Deploy als `live` da, auf den keine App zeigt.
+      if (!UUID.test(appId)) throw new NotFoundError(`App "${appId}" does not exist`);
+      const { rowCount } = await db.query(
         `UPDATE apps
             SET current_deployment_id = $2, previous_deployment_id = $3, updated_at = now()
           WHERE id = $1`,
         [appId, currentId, previousId],
       );
+      if ((rowCount ?? 0) === 0) throw new NotFoundError(`App "${appId}" does not exist`);
     },
     async setPrimaryDomain(appId, domain) {
       await db.query(`UPDATE apps SET primary_domain = $2, updated_at = now() WHERE id = $1`, [
@@ -193,11 +202,18 @@ function toDeployment(row: DeploymentRow): Deployment {
 export function createDeploymentRepository(db: Queryable): DeploymentRepository {
   return {
     async create(input: NewDeployment): Promise<Deployment> {
-      const { rows } = await db.query<DeploymentRow>(
-        `INSERT INTO deployments (app_id, version, git_sha, requested_by)
-         VALUES ($1, $2, $3, $4)
-         RETURNING ${DEPLOYMENT_COLUMNS}`,
-        [input.appId, input.version, input.gitSha, input.requestedBy],
+      // UNIQUE (app_id, version) aus Migration 0002: Auch eine blockierte
+      // oder gescheiterte Version bleibt als Zeile stehen (Nachweis des
+      // Review-Gates); derselbe Stand braucht eine neue Versionsnummer.
+      const { rows } = await conflictOnUnique(
+        `version "${input.version}" of this app was already submitted; deploy a new version`,
+        () =>
+          db.query<DeploymentRow>(
+            `INSERT INTO deployments (app_id, version, git_sha, requested_by)
+             VALUES ($1, $2, $3, $4)
+             RETURNING ${DEPLOYMENT_COLUMNS}`,
+            [input.appId, input.version, input.gitSha, input.requestedBy],
+          ),
       );
       return toDeployment(must(rows, 'deployment could not be created'));
     },
@@ -280,18 +296,23 @@ function toGrant(row: GrantRow): Grant {
 export function createGrantRepository(db: Queryable): GrantRepository {
   return {
     async insert(input: NewGrant): Promise<Grant> {
-      const { rows } = await db.query<GrantRow>(
-        `INSERT INTO grants (subject_kind, subject_id, verb, resource_kind, resource_id, granted_by)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING ${GRANT_COLUMNS}`,
-        [
-          input.subject.kind,
-          input.subject.id,
-          input.verb,
-          input.resource.kind,
-          input.resource.id,
-          input.grantedBy,
-        ],
+      // grants_unique_active_idx (Migration 0003): Zwei gleichzeitige
+      // Freigaben kommen beide an `findActiveMatching` vorbei; die zweite
+      // scheitert hier und ist derselbe Konflikt.
+      const { rows } = await conflictOnUnique('this grant already exists', () =>
+        db.query<GrantRow>(
+          `INSERT INTO grants (subject_kind, subject_id, verb, resource_kind, resource_id, granted_by)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING ${GRANT_COLUMNS}`,
+          [
+            input.subject.kind,
+            input.subject.id,
+            input.verb,
+            input.resource.kind,
+            input.resource.id,
+            input.grantedBy,
+          ],
+        ),
       );
       return toGrant(must(rows, 'grant could not be created'));
     },
@@ -480,18 +501,22 @@ const AGENT_COLUMNS = `
 export function createAgentIdentityRepository(db: Queryable): AgentIdentityRepository {
   return {
     async create(input: NewAgentIdentity): Promise<AgentIdentity> {
-      const { rows } = await db.query<AgentRow>(
-        `INSERT INTO agent_identities
-           (name, display_name, oauth_client_id, oauth_client_secret_hash, owner_user_id)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING ${AGENT_COLUMNS}`,
-        [
-          input.name,
-          input.displayName,
-          input.oauthClientId,
-          input.oauthClientSecretHash,
-          input.ownerUserId,
-        ],
+      // Name und Client-Id sind eindeutig (Migration 0005). Die Client-Id
+      // entsteht zufaellig; eine Verletzung ist praktisch immer der Name.
+      const { rows } = await conflictOnUnique(`agent "${input.name}" already exists`, () =>
+        db.query<AgentRow>(
+          `INSERT INTO agent_identities
+             (name, display_name, oauth_client_id, oauth_client_secret_hash, owner_user_id)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING ${AGENT_COLUMNS}`,
+          [
+            input.name,
+            input.displayName,
+            input.oauthClientId,
+            input.oauthClientSecretHash,
+            input.ownerUserId,
+          ],
+        ),
       );
       return toAgent(must(rows, 'agent identity could not be created'));
     },

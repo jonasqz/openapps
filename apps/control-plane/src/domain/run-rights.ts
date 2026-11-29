@@ -34,7 +34,7 @@ import { canSubjects } from './can';
 import type { DomainContext } from './context';
 import { PLATFORM_AGENT_TOOLS, PLATFORM_TARGET } from './events';
 import type { AgentRunTrigger, GrantLookup, GrantRepository } from './ports';
-import type { App, ResourceRef, SubjectRef, Verb } from './types';
+import type { App, Grant, ResourceRef, SubjectRef, Verb } from './types';
 
 export interface RunRights {
   readonly agentName: string;
@@ -115,6 +115,21 @@ function asksAgent(lookup: GrantLookup, agentName: string): boolean {
   return lookup.subjects.some((subject) => subject.kind === 'agent' && subject.id === agentName);
 }
 
+/** Wirkt eine Freigabe des Agenten im Lauf? Keine gesperrte App, und der Ausloeser deckt sie. */
+async function effectiveInRun(
+  base: DomainContext,
+  rights: RunRights,
+  verb: Verb,
+  resource: ResourceRef,
+): Promise<boolean> {
+  if (rights.blockedApps.size > 0) {
+    const owner = await owningAppName(base, resource);
+    if (owner !== null && rights.blockedApps.has(owner)) return false;
+  }
+  if (rights.trigger === null) return true;
+  return triggerCovers(base, rights.trigger, verb, resource);
+}
+
 /** Die Freigaben im Kontext eines Laufs. */
 export function intersectedGrants(base: DomainContext, rights: RunRights): GrantRepository {
   const grants = base.grants;
@@ -123,21 +138,28 @@ export function intersectedGrants(base: DomainContext, rights: RunRights): Grant
     findActiveById: (id) => grants.findActiveById(id),
     findActiveMatching: (match) => grants.findActiveMatching(match),
     revoke: (id, by, at) => grants.revoke(id, by, at),
-    listForSubjects: (subjects) => grants.listForSubjects(subjects),
+    // `whoami` und `list_grants` ohne Angabe lesen hierueber die eigenen
+    // Freigaben. Im Lauf zeigt die Liste nur, was auch wirkt: Freigaben des
+    // Agenten, die der Ausloeser deckt und die keine gesperrte App betreffen.
+    // Freigaben anderer Subjekte gehen unveraendert durch.
+    async listForSubjects(subjects) {
+      const rows = await grants.listForSubjects(subjects);
+      const kept: Grant[] = [];
+      for (const row of rows) {
+        const forAgent = row.subject.kind === 'agent' && row.subject.id === rights.agentName;
+        if (!forAgent || (await effectiveInRun(base, rights, row.verb, row.resource))) {
+          kept.push(row);
+        }
+      }
+      return kept;
+    },
     listForResource: (resource) => grants.listForResource(resource),
     listAll: (limit) => grants.listAll(limit),
 
     async findActive(lookup) {
       const matches = await grants.findActive(lookup);
       if (matches.length === 0 || !asksAgent(lookup, rights.agentName)) return matches;
-      if (rights.blockedApps.size > 0) {
-        const owner = await owningAppName(base, lookup.resource);
-        if (owner !== null && rights.blockedApps.has(owner)) return [];
-      }
-      if (rights.trigger === null) return matches;
-      return (await triggerCovers(base, rights.trigger, lookup.verb, lookup.resource))
-        ? matches
-        : [];
+      return (await effectiveInRun(base, rights, lookup.verb, lookup.resource)) ? matches : [];
     },
   };
 }

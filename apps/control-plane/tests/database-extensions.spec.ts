@@ -49,8 +49,7 @@ function deploy(harness: Harness, app: string, version: string, m: AppManifest) 
     actor: admin,
     appIdOrName: app,
     version,
-    gitSha: `sha${version.replaceAll('.', '')}`,
-    repoDir: `/tmp/${app}`,
+    gitSha: version.replaceAll('.', '').padEnd(40, '0'),
     manifest: m,
     codeFacts: { tables: ['items'], tools: [`${app}.list`], envVars: [] },
   });

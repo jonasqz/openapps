@@ -7,9 +7,14 @@
 **/coverage
 **/*.tsbuildinfo
 .git
-.env
-.env.*
-!.env.example
+# Der Kontext ist die Wurzel des Repos (infra/betrieb/docker-compose.yml),
+# also in jeder Tiefe. Die Vorlagen bleiben drin.
+**/.env
+**/.env.*
+!**/.env.example
+# Lokale Agent-Tokens und selbst signierte Schluessel (infra/lokal).
+infra/lokal/.agents
+infra/lokal/certs
 .DS_Store
 .claude
 docs
