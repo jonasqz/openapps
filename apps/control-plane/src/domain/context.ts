@@ -16,6 +16,7 @@ import type {
   DeploymentRepository,
   EventRepository,
   GatewayConfigStore,
+  GitCredentialRepository,
   GrantRepository,
   GroupRepository,
   IdGenerator,
@@ -23,6 +24,7 @@ import type {
   ModelUsageRepository,
   RefRepository,
   RepositoryBackend,
+  ScannerAvailability,
   SchemaProvisioner,
   TeamMemoryStore,
   UserDirectory,
@@ -122,6 +124,17 @@ export interface DomainContext {
   readonly agentRuns?: AgentRunRepository;
   /** Team-Gedaechtnis (ADR 0024 F). */
   readonly memories?: TeamMemoryStore;
+  /**
+   * Ausgestellte Git-Zugaenge (ADR 0026, Migration 0026). Fehlt der
+   * Anschluss, stellt die Plattform keinen aus: Ein Zugang, den sie sich
+   * nicht merkt, liesse sich nicht widerrufen.
+   */
+  readonly gitCredentials?: GitCredentialRepository;
+  /**
+   * Ob gitleaks und semgrep gefunden werden (`get_setup_status`). Fehlt der
+   * Anschluss, meldet der Status sie als ungeprueft und damit offen.
+   */
+  readonly scanners?: ScannerAvailability;
 }
 
 export const systemClock: Clock = { now: () => new Date() };

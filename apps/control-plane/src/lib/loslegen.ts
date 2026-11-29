@@ -43,7 +43,7 @@ export function loslegenSchritte(env: LoslegenEnv = process.env): readonly Losle
   return [
     {
       titel: 'Install the plugin',
-      text: 'In Claude Code, once. The plugin brings the connection to the platform, its rules as a skill, and three commands.',
+      text: 'In Claude Code, once. The plugin brings the connection to the platform, its rules as a skill, four commands and a git credential helper.',
       befehle: [`/plugin marketplace add ${marketplace}`, '/plugin install openapps@openapps'],
     },
     {
@@ -67,6 +67,7 @@ export function loslegenSchritte(env: LoslegenEnv = process.env): readonly Losle
         '/openapps:new-app Holiday requests approved by the team lead',
         '/openapps:change-app crm Add a "lead source" field to deals',
         '/openapps:status',
+        '/openapps:sync pull holiday requests',
       ],
     },
     {

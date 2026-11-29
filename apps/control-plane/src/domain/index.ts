@@ -283,6 +283,7 @@ export {
 } from './groups';
 export {
   agentToken,
+  authenticateAgent,
   createAgentIdentity,
   disableAgentIdentity,
   hashAgentSecret,
@@ -290,6 +291,31 @@ export {
   parseAgentToken,
   type CreatedAgentIdentity,
 } from './agents';
+export {
+  DEFAULT_PUSH_BRANCH,
+  GIT_CREDENTIAL_HELPER,
+  GIT_CREDENTIAL_MAX_MINUTES,
+  getRepoAccess,
+  gitTokenHash,
+  issueGitCredential,
+  notConnectedRepositoryBackend,
+  releaseTagFor,
+  requireCodeStorage,
+  revokeGitCredentialsOf,
+  revokeGitCredentialsWithoutWrite,
+  sealToken,
+  tagLiveRelease,
+  unsealToken,
+  type IssuedGitCredential,
+  type RepoAccess,
+} from './repo-access';
+export {
+  getSetupStatus,
+  SETUP_ITEM_IDS,
+  type SetupItem,
+  type SetupItemId,
+  type SetupStatus,
+} from './setup-status';
 export * as reviewGate from './review-gate';
 export type {
   BasePathFact,

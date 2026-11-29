@@ -25,10 +25,11 @@
  *     einen anderen Agent zeigen als damals.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { audited } from './audit';
 import { can, requirePermission } from './can';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
+import { revokeGitCredentialsOf } from './repo-access';
 import { ANY } from './types';
 import type { DomainContext } from './context';
 import type { Actor, AgentIdentity, ResourceRef } from './types';
@@ -72,6 +73,28 @@ export function parseAgentToken(token: string): { clientId: string; secret: stri
   const separator = token.indexOf('.');
   if (separator <= 0 || separator === token.length - 1) return null;
   return { clientId: token.slice(0, separator), secret: token.slice(separator + 1) };
+}
+
+/**
+ * Wer steckt hinter diesem Bearer-Token? Dieselbe Pruefung wie im
+ * Plattform-MCP (`apps/platform-mcp/src/identity.ts` ruft sie), fuer Routen,
+ * die ein Agent ohne Browser aufruft (`POST /api/git/credentials`). Bei
+ * jedem Aufruf gegen den Speicher, kein Cache: Eine gesperrte Identitaet
+ * liefert `null`.
+ */
+export async function authenticateAgent(
+  ctx: DomainContext,
+  clientId: string,
+  clientSecret: string,
+): Promise<Actor | null> {
+  const identity = await ctx.agents.findByClientId(clientId);
+  const storedHash = await ctx.agents.secretHashOf(clientId);
+  if (identity === null || storedHash === null) return null;
+  const given = Buffer.from(hashAgentSecret(clientSecret));
+  const expected = Buffer.from(storedHash);
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  await ctx.agents.touch(clientId, ctx.clock.now());
+  return { kind: 'agent', id: identity.name };
 }
 
 export interface CreatedAgentIdentity {
@@ -177,7 +200,15 @@ export async function disableAgentIdentity(
 
       const disabled = existing.disabledAt === null;
       const agent = disabled ? await ctx.agents.disable(existing.name, ctx.clock.now()) : existing;
-      return { value: { agent, disabled }, detail: { disabled } };
+      // Gesperrt heisst auch: kein Push mehr (ADR 0026, 5). Ausgestellte
+      // Git-Zugaenge werden widerrufen, nicht erst abgewartet.
+      const gitCredentialsRevoked = await revokeGitCredentialsOf(ctx, {
+        actor: input.actor,
+        holder: { kind: 'agent', id: existing.name },
+        reason: `agent ${existing.name} disabled`,
+        ...(input.correlationId === undefined ? {} : { correlationId: input.correlationId }),
+      });
+      return { value: { agent, disabled }, detail: { disabled, gitCredentialsRevoked } };
     },
   );
 }

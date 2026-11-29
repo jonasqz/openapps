@@ -57,6 +57,7 @@ export function createHarness(): Harness {
     agentProfiles: store.agentProfiles,
     agentRuns: store.agentRuns,
     memories: store.memories,
+    gitCredentials: store.gitCredentials,
   };
   return { ctx, store };
 }

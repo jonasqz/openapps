@@ -88,6 +88,8 @@ export const AGENT_RUN_LIMITS = Object.freeze({
  *   vergeben, Apps ausrollen oder Agents abschalten bleibt bei Menschen und
  *   bei externen Agents, die jemand bewusst startet (CoS-Entscheidung zu
  *   ADR 0024).
+ * - `get_repo_access` (ADR 0026): Git-Zugang zu App-Repos bleibt bei
+ *   externen Agents, die jemand bewusst startet.
  */
 export const RUN_EXCLUDED_TOOLS: readonly string[] = Object.freeze([
   'create_agent',
@@ -102,6 +104,7 @@ export const RUN_EXCLUDED_TOOLS: readonly string[] = Object.freeze([
   'grant_group_member',
   'revoke_group_member',
   'disable_agent',
+  'get_repo_access',
 ]);
 
 function agentResource(name: string): ResourceRef {

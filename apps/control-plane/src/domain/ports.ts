@@ -831,6 +831,12 @@ export interface CreatedRepository {
  * `DeploymentBackend`, aus demselben Grund (Austauschbarkeit).
  */
 export interface RepositoryBackend {
+  /**
+   * Was dieser Anschluss kann, fuer `get_setup_status` (ADR 0026). Die Saetze
+   * kommen aus dem Adapter, weil nur er weiss, welche Variablen er liest;
+   * sie nennen Variablen, nie ihre Werte.
+   */
+  setup(): RepositorySetup;
   createFromTemplate(spec: NewRepositorySpec): Promise<CreatedRepository>;
   /**
    * Holt genau einen Commit als Arbeitskopie auf die Platte der Control Plane,
@@ -839,6 +845,90 @@ export interface RepositoryBackend {
    * MCP deployt, hat keinen.
    */
   checkout(input: RepositoryCheckoutRequest): Promise<RepositoryCheckout>;
+  /**
+   * Ein kurzlebiger Schreibzugang nur fuer dieses eine Repo (ADR 0026, 5):
+   * nur Inhalte schreiben, hoechstens 60 Minuten. Die Rechtepruefung macht
+   * die Domaene vorher; der Adapter stellt nur aus. Kann der Anschluss das
+   * nicht, wirft er `NotConnectedError`.
+   */
+  issueWriteAccess(gitUrl: string): Promise<IssuedWriteAccess>;
+  /** Macht einen ausgestellten Zugang ungueltig. Ein schon abgelaufener ist kein Fehler. */
+  revokeWriteAccess(token: string): Promise<void>;
+  /**
+   * Setzt den Tag einer Version auf einen Commit, mit dem eigenen Zugang der
+   * Plattform (ADR 0026, 6). Tags sind unveraenderlich: Steht der Tag schon auf
+   * `gitSha`, ist das ein Erfolg; steht er auf einem anderen Commit, wirft er.
+   */
+  tagRelease(input: ReleaseTagRequest): Promise<ReleaseTagResult>;
+}
+
+/** Was `setup()` meldet. Nur Zustaende und Saetze, nie ein Wert aus der Env. */
+export interface RepositorySetup {
+  /** Kann die Plattform Repos anlegen und Commits holen? */
+  readonly connected: boolean;
+  /** Ein Satz: was fehlt und wo man es eintraegt, oder was angeschlossen ist. */
+  readonly storageDetail: string;
+  /** Kann sie Agents kurzlebige Schreibzugaenge ausstellen? */
+  readonly writeAccess: 'done' | 'missing' | 'optional';
+  readonly writeAccessDetail: string;
+}
+
+export interface IssuedWriteAccess {
+  /** Benutzername fuer Git (HTTP Basic); beim Anbieter festgelegt. */
+  readonly username: string;
+  /** Das Token. Verlaesst die Control Plane nur ueber `POST /api/git/credentials`. */
+  readonly token: string;
+  readonly expiresAt: Date;
+}
+
+export interface ReleaseTagRequest {
+  /** Die Git-URL aus dem Register, nie eine vom Aufrufer. */
+  readonly gitUrl: string;
+  readonly gitSha: string;
+  /** `v<version>` */
+  readonly tag: string;
+}
+
+export type ReleaseTagResult =
+  | { readonly state: 'tagged' }
+  /** Der Anschluss kennt keine Tags (lokal). Kein Fehler. */
+  | { readonly state: 'skipped'; readonly reason: string };
+
+/**
+ * Ein ausgestellter Git-Zugang (Migration 0026). Das Token selbst steht nur
+ * versiegelt hier, weil der Widerruf beim Anbieter es braucht; nach Widerruf
+ * oder Ablauf wird es geloescht. Gefunden wird ein Zugang ueber den Hash.
+ */
+export interface StoredGitCredential {
+  readonly id: string;
+  readonly appId: string;
+  readonly holder: SubjectRef;
+  readonly tokenHash: string;
+  /** AES-256-GCM, Schluessel aus dem Master-Secret; `null` nach Widerruf oder Ablauf. */
+  readonly sealedToken: string | null;
+  readonly issuedAt: Date;
+  readonly expiresAt: Date;
+  readonly revokedAt: Date | null;
+}
+
+export type NewGitCredential = Omit<StoredGitCredential, 'id' | 'revokedAt'>;
+
+export interface GitCredentialRepository {
+  insert(credential: NewGitCredential): Promise<StoredGitCredential>;
+  /** Nicht widerrufen und nicht abgelaufen; optional nur fuer eine App oder einen Halter. */
+  listActive(
+    now: Date,
+    filter?: { readonly appId?: string; readonly holder?: SubjectRef },
+  ): Promise<readonly StoredGitCredential[]>;
+  /** Setzt `revoked_at` und loescht das versiegelte Token. */
+  markRevoked(id: string, at: Date): Promise<void>;
+  /** Loescht die versiegelten Tokens abgelaufener Zugaenge. Gibt die Anzahl zurueck. */
+  forgetExpired(now: Date): Promise<number>;
+}
+
+/** Ob ein Scanner-Programm gefunden wird, fuer `get_setup_status`. */
+export interface ScannerAvailability {
+  available(scanner: 'gitleaks' | 'semgrep'): Promise<boolean>;
 }
 
 export interface RepositoryCheckoutRequest {

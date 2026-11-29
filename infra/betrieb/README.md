@@ -34,14 +34,22 @@ then writing fails (loudly, but only then).
 
 ## 2. What you create outside
 
-| What                                                                                                        | Where                                     | Value for the env                                      |
-| ----------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------ |
-| DNS: two A records pointing to the server's IP                                                              | your DNS provider                         | `CONTROL_PLANE_HOST`, `APPS_DOMAIN`                    |
-| Email for Let's Encrypt                                                                                     | Coolify → Server → Proxy                  | —                                                      |
-| OAuth client (type "Web application"), redirect URI `https://<CONTROL_PLANE_HOST>/api/auth/callback/google` | Google Cloud Console → APIs → Credentials | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`             |
-| API token with `root` or `read:sensitive` + `write` + `deploy`                                              | Coolify → Keys & Tokens                   | `COOLIFY_API_TOKEN`                                    |
-| UUID of the project and the server in which the apps land                                                   | Coolify, shown in the URL of the page     | `COOLIFY_PROJECT_UUID`, `COOLIFY_SERVER_UUID`          |
-| Token with access to the app repos and the starter template                                                 | GitHub → Settings → Developer settings    | `GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_TEMPLATE_REPO` |
+| What                                                                                                        | Where                                          | Value for the env                                                       |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------- |
+| DNS: two A records pointing to the server's IP                                                              | your DNS provider                              | `CONTROL_PLANE_HOST`, `APPS_DOMAIN`                                     |
+| Email for Let's Encrypt                                                                                     | Coolify → Server → Proxy                       | —                                                                       |
+| OAuth client (type "Web application"), redirect URI `https://<CONTROL_PLANE_HOST>/api/auth/callback/google` | Google Cloud Console → APIs → Credentials      | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                              |
+| API token with `root` or `read:sensitive` + `write` + `deploy`                                              | Coolify → Keys & Tokens                        | `COOLIFY_API_TOKEN`                                                     |
+| UUID of the project and the server in which the apps land                                                   | Coolify, shown in the URL of the page          | `COOLIFY_PROJECT_UUID`, `COOLIFY_SERVER_UUID`                           |
+| Token with access to the app repos and the starter template (code storage)                                  | GitHub → Settings → Developer settings         | `GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_TEMPLATE_REPO`                  |
+| GitHub App with `Contents: Read and write`, installed on the app repos (write access for agents)            | GitHub → Organisation → Settings → GitHub Apps | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` |
+
+Code storage and the GitHub App are not needed to start (ADR 0026). Without
+code storage the platform runs, but creating and deploying apps answers "code
+storage is not connected". Without the GitHub App agents cannot push through
+the platform. After the first start, Home shows operators what is still
+missing (the same list as the MCP tool `get_setup_status`), by variable name,
+never by value. Enter the values only in Coolify, then restart the service.
 
 You enter secrets **only** in Coolify, not in a chat and not in the repo. You
 generate random values on the server:
@@ -145,6 +153,15 @@ deploys. A path on the caller's machine is not needed.
   public repos.
 - `COOLIFY_GIT_BRANCH` is the branch that Coolify clones (default `main`). What
   gets built is always exactly the checked commit.
+- Agents push with the git credential helper of the plugin. The MCP tool
+  `get_repo_access` gives them the clone URL and the helper lines; the helper
+  gets a token for that one repo from `POST /api/git/credentials`, valid for
+  at most 60 minutes, only with `write` on the app. Revoking that grant
+  revokes the issued tokens at GitHub.
+- When a version goes live, the platform sets the tag `v<version>` on its
+  commit with `GITHUB_TOKEN` (the token then needs `Contents: Read and write`
+  on the app repos). If tagging fails, the deploy stays live and the audit log
+  says why (`tag_release`).
 
 ## 7. Database extensions (pgvector, once per server)
 

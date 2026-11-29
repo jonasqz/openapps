@@ -42,6 +42,10 @@ export function errorResponse(error: unknown): Response {
   if (error instanceof DomainError && error.code === 'not_configured') {
     return jsonResponse({ error: error.code, message: error.message }, 503);
   }
+  // ADR 0026: ohne Code-Ablage 503, wie ohne Modell.
+  if (error instanceof DomainError && error.code === 'not_connected') {
+    return jsonResponse({ error: error.code, message: error.message }, 503);
+  }
   if (error instanceof DomainError && error.code === 'budget_exceeded') {
     return jsonResponse({ error: error.code, message: error.message }, 429);
   }

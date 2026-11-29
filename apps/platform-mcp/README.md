@@ -127,6 +127,22 @@ Agent identities (migration 0014):
 | `create_agent`  | create an agent identity, returns its token once   | `write` on `agent:*` |
 | `disable_agent` | disable an agent identity                          | `write` on the agent |
 
+Setup and Git access (ADR 0026):
+
+| Tool               | What it does                                                                                       | Needs              |
+| ------------------ | -------------------------------------------------------------------------------------------------- | ------------------ |
+| `get_setup_status` | what the platform still needs: code storage, agent write access, model, gitleaks, semgrep          | `read` on `app:*`  |
+| `get_repo_access`  | clone URL, branch and the lines to set up the git credential helper of the plugin, never the token | `write` on the app |
+
+`get_setup_status` returns `{complete, items: [{id, title, state, detail}]}`
+with `state` `done`, `missing` or `optional`. It names env variables, never
+their values. Without code storage `create_app` and `request_deploy` answer
+`not_connected` ("code storage is not connected"); every other tool works.
+
+The Git token itself never goes through an MCP tool: the credential helper
+`git-credential-openapps` gets it from `POST /api/git/credentials {app}` with
+the agent token, and only hands it to git.
+
 `write` on `group:*` for creating, not on the new name: before it is created
 the name does not exist, so anyone who manages some group could grant
 themselves a permission on it.
@@ -250,6 +266,10 @@ There is no build step: the server runs from the TypeScript source via `tsx`,
 because it includes the control plane's domain as source.
 
 ## Evidence
+
+`tests/repo-access.spec.ts` — ADR 0026: `get_repo_access` never returns a
+token, `get_setup_status` is locked without `read` on `app:*`, and without
+code storage `create_app` and `request_deploy` answer `not_connected`.
 
 `tests/agent-grants.spec.ts` — DoD 6: two agents (with and without a grant),
 visibility, blocking, immediate effect of revocation and one audit entry each.

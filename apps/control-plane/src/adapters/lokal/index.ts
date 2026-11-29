@@ -24,6 +24,7 @@
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { NotConnectedError } from '../../domain/errors';
 import type {
   AppGatewayFactsReading,
   BackendAppSpec,
@@ -294,6 +295,36 @@ export function createLokalBackend(config: LokalConfig): DeploymentBackend {
 
 export function createLokalRepositoryBackend(config: LokalConfig): RepositoryBackend {
   return {
+    setup() {
+      return {
+        connected: true,
+        storageDetail:
+          'Local: app sources are folders in LOKAL_SOURCE_DIR, not Git repos. On a server, connect GitHub.',
+        // Lokal braucht niemand einen Push: Der Assistent schreibt direkt in
+        // den eingebundenen Ordner. Deshalb `optional`, nicht `missing`.
+        writeAccess: 'optional',
+        writeAccessDetail:
+          'Not needed locally: agents edit the app folder in LOKAL_SOURCE_DIR in place. On a server this is a GitHub App.',
+      };
+    },
+
+    async issueWriteAccess() {
+      throw new NotConnectedError(
+        'git write access is not available locally: the app source is a mounted folder, edit it in place',
+      );
+    },
+
+    async revokeWriteAccess() {
+      // Lokal wird nie ein Zugang ausgestellt.
+    },
+
+    async tagRelease() {
+      return {
+        state: 'skipped',
+        reason: 'local: the app source is a folder, there is no repo to tag',
+      };
+    },
+
     async createFromTemplate(spec: NewRepositorySpec): Promise<CreatedRepository> {
       if (!APP_NAME.test(spec.appName)) throw new Error(`invalid app name "${spec.appName}"`);
       await scaffoldFromTemplate(config, spec);

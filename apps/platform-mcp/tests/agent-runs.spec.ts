@@ -128,6 +128,10 @@ describe('Tools eines Laufs', () => {
     expect(names).toContain('wiki__pages__get');
     expect(names).toContain('search');
     for (const excluded of RUN_EXCLUDED_TOOLS) expect(names).not.toContain(excluded);
+    // Git-Zugang zu App-Repos bekommt kein Lauf (ADR 0026).
+    expect(RUN_EXCLUDED_TOOLS).toContain('get_repo_access');
+    expect(names).not.toContain('get_repo_access');
+    expect(await toolbox.call('get_repo_access', { app: 'crm' })).toMatchObject({ ok: false });
     // Die Schemas kommen ohne `$schema`, als Objekt.
     expect(toolbox.tools.every((tool) => tool.inputSchema.type === 'object')).toBe(true);
     expect(toolbox.tools.some((tool) => '$schema' in tool.inputSchema)).toBe(false);

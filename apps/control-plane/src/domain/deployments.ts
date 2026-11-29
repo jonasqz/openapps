@@ -12,6 +12,7 @@ import { appIdOf, gatewayHost } from './gateway-identity';
 import { buildGatewayConfig, gatewayConfigProblems } from './gateway-config';
 import { appPathFor, gatewayAliasFor } from './naming';
 import { ConflictError, NotFoundError, ReviewBlockedError } from './errors';
+import { requireCodeStorage, tagLiveRelease } from './repo-access';
 import type { DomainContext } from './context';
 import type { GatewayDynamicConfig } from './gateway-config';
 import type { AppGatewayFacts, RepositoryCheckout } from './ports';
@@ -91,6 +92,10 @@ export async function requestDeploy(
     },
     async () => {
       await requireAppPermission(ctx, input.actor, 'write', app);
+      // Ohne Code-Ablage kein Deploy (ADR 0026, 2): Das Backend baut aus ihr.
+      // Vor dem Anlegen des Deployments, damit kein Versuch ohne Quelle
+      // im Register steht.
+      requireCodeStorage(ctx);
 
       const existing = await ctx.deployments.listByApp(app.id);
       if (existing.some((d) => d.version === input.version && d.status === 'live')) {
@@ -213,6 +218,14 @@ export async function requestDeploy(
         // Erst nach dem erfolgreichen Deploy gilt das neue Manifest. Ein
         // blockierter Versuch aendert am Register nichts.
         await ctx.apps.setManifest(app.id, manifest);
+        // Auf der Ablage sichtbar machen, was live ist (ADR 0026, 6). Wirft
+        // nie; ein Fehler steht im Audit-Log, der Deploy bleibt live.
+        await tagLiveRelease(ctx, {
+          actor: input.actor,
+          app,
+          deployment,
+          ...(input.correlationId === undefined ? {} : { correlationId: input.correlationId }),
+        });
       }
 
       return {

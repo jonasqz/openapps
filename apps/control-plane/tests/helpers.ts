@@ -121,6 +121,7 @@ export function createHarness(options?: {
     agentProfiles: store.agentProfiles,
     agentRuns: store.agentRuns,
     memories: store.memories,
+    gitCredentials: store.gitCredentials,
     ...(options?.models === undefined ? {} : { models: options.models }),
     ...(options?.appsDomain === undefined ? {} : { appsDomain: options.appsDomain }),
   };

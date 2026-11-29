@@ -123,6 +123,33 @@ the app is available at `http://127.0.0.1:8090/<name>`.
 **Server:** Commit and push. Then call `request_deploy` with `app`, `version`
 from `app.json`, and `gitSha` of the pushed commit.
 
+To push you need no Git credentials of your own. Call `get_repo_access` with
+the app name. It returns the clone URL, the branch and the lines that set up
+the plugin's credential helper `git-credential-openapps` for this repo:
+
+```bash
+# first clone
+git -c credential.helper= -c 'credential.helper=openapps <app>' clone <cloneUrl>
+# in an existing clone, for this repo only
+git config --local credential.helper ''
+git config --local --add credential.helper 'openapps <app>'
+```
+
+The helper must be on `PATH` (it is in the plugin's `bin/` folder) and reads
+`OPENAPPS_MCP_URL` and `OPENAPPS_TOKEN`. On push, git asks it, and it fetches
+a token for this one repo, valid for at most an hour. Never print, log or
+store that token, and never ask for it in the chat; no tool returns it. You
+only get it with `write` on the app. If `get_repo_access` reports
+`writeAccess.state` `missing`, the operator has not set up write access yet;
+say so instead of looking for other credentials.
+
+If `create_app` or `request_deploy` answers `not_connected` ("code storage is
+not connected"), the platform has no code storage yet. Tell the user; an
+operator sees what is missing with `get_setup_status`.
+
+When the version goes live, the platform tags the commit `v<version>` itself.
+Do not create that tag yourself.
+
 The review gate runs `gitleaks`, `semgrep` and the platform's checks. If it
 reports findings, fix them (file and rule are listed), bump the version and
 roll out again. A finding is never bypassed.

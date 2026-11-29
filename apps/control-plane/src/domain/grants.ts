@@ -19,8 +19,9 @@ import { can, requirePermission } from './can';
 import { ConflictError, NotFoundError } from './errors';
 import { PLATFORM_AGENT_TOOLS, PLATFORM_APP_TOOLS, PLATFORM_TARGET } from './events';
 import { parseObjectResourceId } from './naming';
+import { revokeGitCredentialsWithoutWrite } from './repo-access';
 import type { DomainContext } from './context';
-import type { Actor, Grant, ResourceRef, SubjectRef, Verb } from './types';
+import { ANY, type Actor, type Grant, type ResourceRef, type SubjectRef, type Verb } from './types';
 
 /**
  * Wer darf eine Freigabe auf diese Ressource vergeben oder widerrufen?
@@ -168,7 +169,23 @@ export async function revoke(ctx: DomainContext, input: RevokeInput): Promise<Gr
 
       await syncDatabaseGrant(ctx, revoked, 'revoke');
 
-      return { value: revoked, detail: { grantId: revoked.id } };
+      // Ein Widerruf von `write` auf Apps wirkt auch auf Git (ADR 0026, 5):
+      // Zugaenge, deren Halter nun kein `write` mehr hat, werden beim
+      // Anbieter widerrufen. Wirft nie; Fehler stehen im Audit-Log.
+      let gitCredentialsRevoked = 0;
+      if (revoked.verb === 'write' && revoked.resource.kind === 'app') {
+        const appId = await appIdForGrant(ctx, revoked.resource.id);
+        if (appId !== null) {
+          gitCredentialsRevoked = await revokeGitCredentialsWithoutWrite(ctx, {
+            actor: input.actor,
+            ...(appId === ANY ? {} : { appId }),
+            reason: `grant ${revoked.id} revoked`,
+            ...(input.correlationId === undefined ? {} : { correlationId: input.correlationId }),
+          });
+        }
+      }
+
+      return { value: revoked, detail: { grantId: revoked.id, gitCredentialsRevoked } };
     },
   );
 }
@@ -250,4 +267,14 @@ async function syncDatabaseGrant(
   } else {
     await ctx.provisioner.revokeSelect(payload);
   }
+}
+
+/**
+ * Die App-Id hinter einer Freigabe auf `app:<id oder name>`; `*` bleibt `*`.
+ * `null`, wenn es die App nicht gibt: dann gibt es auch keinen Zugang.
+ */
+async function appIdForGrant(ctx: DomainContext, resourceId: string): Promise<string | null> {
+  if (resourceId === ANY) return ANY;
+  const app = (await ctx.apps.findById(resourceId)) ?? (await ctx.apps.findByName(resourceId));
+  return app?.id ?? null;
 }

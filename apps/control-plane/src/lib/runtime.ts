@@ -21,6 +21,7 @@ import {
   createGroupMembershipRepository,
   createGroupRepository,
   createAppRepository,
+  createGitCredentialRepository,
   createAuditRepository,
   createDeploymentRepository,
   createEventRepository,
@@ -34,7 +35,7 @@ import {
 } from '../infra/pg';
 import { createAlarmSink } from '../infra/alarms';
 import { createFileGatewayConfigStore } from '../infra/gateway-config-store';
-import { gitleaksScanner, semgrepScanner } from '../infra/scanners';
+import { createScannerAvailability, gitleaksScanner, semgrepScanner } from '../infra/scanners';
 import { setSessionReaderFactory } from './actor';
 import { getAuth } from './auth';
 import { readEnv, type ControlPlaneEnv } from './env';
@@ -86,8 +87,16 @@ export function domainContext(): DomainContext {
     backend: lokal === null ? createConfiguredBackend() : createLokalBackend(lokal),
     gatewayConfig: createFileGatewayConfigStore({ directory: env.gatewayDynamicDir }),
     gatewaySettings,
+    // Ohne GitHub-Env kein Startfehler mehr (ADR 0026, 2): Der Anschluss sagt
+    // dann „code storage is not connected“, und nur Anlegen und Deployen
+    // scheitern.
     repositories:
       lokal === null ? createConfiguredRepositoryBackend() : createLokalRepositoryBackend(lokal),
+    gitCredentials: createGitCredentialRepository(pool),
+    scanners: createScannerAvailability({
+      gitleaks: env.gitleaksBinary,
+      semgrep: env.semgrepBinary,
+    }),
     reviewGate: createDefaultPipeline({
       gitleaks: gitleaksScanner(env.gitleaksBinary),
       semgrep: semgrepScanner(env.semgrepBinary),

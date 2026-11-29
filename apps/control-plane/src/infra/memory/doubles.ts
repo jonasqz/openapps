@@ -15,6 +15,7 @@ import type {
   GatewayConfigStore,
   GatewayConfigVerification,
   NewRepositorySpec,
+  ReleaseTagRequest,
   RepositoryCheckout,
   RepositoryCheckoutRequest,
   PlatformAlarm,
@@ -173,6 +174,12 @@ export function createRecordingProvisioner(): RecordingProvisioner {
 
 export interface RecordingRepositoryBackend extends RepositoryBackend {
   readonly created: readonly NewRepositorySpec[];
+  /** Jeder ausgestellte Schreibzugang, mit Repo und Token (nur im Test sichtbar). */
+  readonly issued: readonly { readonly gitUrl: string; readonly token: string }[];
+  /** Jedes widerrufene Token, in Reihenfolge. */
+  readonly revokedTokens: readonly string[];
+  /** Jeder gesetzte Tag. */
+  readonly tags: readonly ReleaseTagRequest[];
   /** Jeder geholte Commit, in Reihenfolge. */
   readonly checkouts: readonly RepositoryCheckoutRequest[];
   /** Verzeichnisse, die wieder weggeraeumt wurden. */
@@ -187,14 +194,51 @@ export interface RecordingRepositoryBackend extends RepositoryBackend {
 export function createRecordingRepositoryBackend(options?: {
   failWith?: string;
   failCheckoutWith?: string;
+  /** Soll das Setzen eines Tags scheitern? */
+  failTagWith?: string;
+  /** Soll das Widerrufen beim Anbieter scheitern? */
+  failRevokeWith?: string;
+  /** Zustand des Schreibzugangs. Default: eingerichtet. */
+  writeAccess?: 'done' | 'missing' | 'optional';
 }): RecordingRepositoryBackend {
   const created: NewRepositorySpec[] = [];
   const checkouts: RepositoryCheckoutRequest[] = [];
   const disposed: string[] = [];
+  const issued: { gitUrl: string; token: string }[] = [];
+  const revokedTokens: string[] = [];
+  const tags: ReleaseTagRequest[] = [];
+  let counter = 0;
   return {
     created,
     checkouts,
     disposed,
+    issued,
+    revokedTokens,
+    tags,
+    setup() {
+      return {
+        connected: true,
+        storageDetail: 'test storage',
+        writeAccess: options?.writeAccess ?? 'done',
+        writeAccessDetail: 'test write access',
+      };
+    },
+    async issueWriteAccess(gitUrl) {
+      counter += 1;
+      // Sichtbar ein Testwert; kein Muster, das ein Scanner fuer echt haelt.
+      const token = `test-git-token-${String(counter)}`;
+      issued.push({ gitUrl, token });
+      return { username: 'x-test', token, expiresAt: new Date(Date.now() + 60 * 60_000) };
+    },
+    async revokeWriteAccess(token) {
+      if (options?.failRevokeWith !== undefined) throw new Error(options.failRevokeWith);
+      revokedTokens.push(token);
+    },
+    async tagRelease(request) {
+      if (options?.failTagWith !== undefined) throw new Error(options.failTagWith);
+      tags.push(request);
+      return { state: 'tagged' };
+    },
     async checkout(request): Promise<RepositoryCheckout> {
       if (options?.failCheckoutWith !== undefined) {
         throw new Error(options.failCheckoutWith);

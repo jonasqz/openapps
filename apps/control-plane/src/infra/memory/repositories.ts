@@ -15,6 +15,7 @@ import {
   type MemoryUserDirectory,
 } from './events';
 import { createMemoryRefRepository, type MemoryRefRepository } from './refs';
+import { createMemoryGitCredentials, type MemoryGitCredentials } from './git-credentials';
 import {
   createMemoryAgentProfiles,
   createMemoryAgentRuns,
@@ -64,6 +65,8 @@ export interface MemoryStore {
   readonly agentProfiles: AgentProfileRepository;
   readonly agentRuns: MemoryAgentRuns;
   readonly memories: MemoryTeamMemory;
+  /** Ausgestellte Git-Zugaenge (ADR 0026). */
+  readonly gitCredentials: MemoryGitCredentials;
   readonly apps: AppRepository;
   readonly deployments: DeploymentRepository;
   readonly grants: GrantRepository;
@@ -363,6 +366,7 @@ export function createMemoryStore(options?: { now?: () => Date }): MemoryStore {
     agentProfiles: createMemoryAgentProfiles({ now }),
     agentRuns: createMemoryAgentRuns({ now }),
     memories: createMemoryTeamMemory({ now }),
+    gitCredentials: createMemoryGitCredentials(),
     apps: appRepo,
     deployments: deploymentRepo,
     grants: grantRepo,

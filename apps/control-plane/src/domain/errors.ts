@@ -70,6 +70,17 @@ export class NotConfiguredError extends DomainError {
   }
 }
 
+/**
+ * Ein Anschluss der Plattform fehlt, etwa die Code-Ablage (ADR 0026, 2). Die
+ * Plattform laeuft weiter; nur was ihn braucht, antwortet so. Die Meldung
+ * sagt, was fehlt, nie einen Wert.
+ */
+export class NotConnectedError extends DomainError {
+  constructor(message = 'code storage is not connected') {
+    super(message, 'not_connected');
+  }
+}
+
 /** Die Tagesgrenze fuer Modell-Tokens ist erreicht (ADR 0024 C). */
 export class BudgetExceededError extends DomainError {
   constructor(message: string) {

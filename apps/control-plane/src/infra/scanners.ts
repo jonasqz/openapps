@@ -9,6 +9,9 @@
  */
 
 import { spawn } from 'node:child_process';
+import { access, constants } from 'node:fs/promises';
+import { delimiter, isAbsolute, join } from 'node:path';
+import type { ScannerAvailability } from '../domain/ports';
 import type { ScannerOutput, ScannerProcess } from '../domain/review-gate/types';
 
 export interface CommandScannerOptions {
@@ -89,4 +92,32 @@ function runCommand(
       resolve({ exitCode: code ?? 1, stdout, stderr });
     });
   });
+}
+
+/**
+ * Wird das Programm gefunden? Fuer `get_setup_status` (ADR 0026, 3). Sucht
+ * wie die Shell: ein Pfad mit `/` direkt, sonst in jedem Eintrag von `PATH`.
+ * Startet nichts; ausfuehrbar heisst hier nur „Datei mit x-Bit“.
+ */
+export async function binaryAvailable(
+  binary: string,
+  pathVariable: string | undefined = process.env.PATH,
+): Promise<boolean> {
+  const executable = async (file: string): Promise<boolean> =>
+    access(file, constants.X_OK).then(
+      () => true,
+      () => false,
+    );
+  if (binary.includes('/')) return isAbsolute(binary) ? executable(binary) : false;
+  for (const dir of (pathVariable ?? '').split(delimiter)) {
+    if (dir !== '' && (await executable(join(dir, binary)))) return true;
+  }
+  return false;
+}
+
+export function createScannerAvailability(binaries: {
+  readonly gitleaks: string;
+  readonly semgrep: string;
+}): ScannerAvailability {
+  return { available: (scanner) => binaryAvailable(binaries[scanner]) };
 }

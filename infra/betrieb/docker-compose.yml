@@ -53,10 +53,17 @@ services:
       COOLIFY_GITHUB_APP_UUID: ${COOLIFY_GITHUB_APP_UUID:-}
       COOLIFY_GIT_BRANCH: ${COOLIFY_GIT_BRANCH:-main}
 
-      GITHUB_TOKEN: ${GITHUB_TOKEN:?}
-      GITHUB_OWNER: ${GITHUB_OWNER:?}
-      GITHUB_TEMPLATE_REPO: ${GITHUB_TEMPLATE_REPO:?}
+      # Code-Ablage (ADR 0026): nicht mehr Pflicht. Fehlt eine der drei,
+      # startet die Control Plane trotzdem; create_app und request_deploy
+      # antworten dann "code storage is not connected".
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_OWNER: ${GITHUB_OWNER:-}
+      GITHUB_TEMPLATE_REPO: ${GITHUB_TEMPLATE_REPO:-}
       GITHUB_REPO_PRIVATE: 'true'
+      # Schreibzugang fuer Agents ueber eine GitHub App (ADR 0026). Leer: aus.
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
 
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 

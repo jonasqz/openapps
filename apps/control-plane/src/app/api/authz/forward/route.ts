@@ -66,6 +66,10 @@ const PUBLIC_PREFIXES = [
   // Ausweis: Ein Agent hat keinen Browser und keinen Cookie, er weist sich
   // mit seinem Token aus — und das prueft der MCP bei jedem Aufruf selbst.
   '/mcp',
+  // Der Credential Helper des Plugins (ADR 0026, 5). Gleiche Lage wie
+  // `/mcp`: kein Cookie, aber ein Agent-Token, das die Route bei jedem
+  // Aufruf selbst prueft (`lib/git-http.ts`).
+  '/api/git/credentials',
 ] as const;
 
 export function isPublicControlPlanePath(path: string): boolean {

@@ -214,7 +214,43 @@ template (`POST /repos/{template}/generate`, no fork).
   additionally approve the token.
 
 The adapter needs nothing more: no `delete_repo`, no `workflow`, no permissions
-on other organisations. Which token type to use is the user's decision.
+on other organisations. Which token type to use is the user's decision. The
+same token sets the tag `v<version>` on the deployed commit when a version goes
+live (refs API, ADR 0026). Tags are never moved: if `v<version>` already
+points at another commit, the tag stays and the audit log says so. If tagging
+fails, the deploy stays live and the audit log has a `tag_release` entry with
+`error`.
+
+**Without code storage the platform still starts** (ADR 0026). If
+`GITHUB_TOKEN`, `GITHUB_OWNER` or `GITHUB_TEMPLATE_REPO` is missing, the
+control plane runs, and only `create_app` and `request_deploy` answer
+`not_connected` ("code storage is not connected", HTTP 503). The MCP tool
+`get_setup_status` and Home (for operators with `read` on `app:*`) list what
+is missing, by variable name, never by value.
+
+**Write access for agents (GitHub App).** Agents do not need their own Git
+credentials. A GitHub App of the organisation issues a token for one repo,
+`contents: write` only, valid for at most 60 minutes, and only to a caller with
+`write` on `app:<name>`:
+
+| Variable                     | Value                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `GITHUB_APP_ID`              | the App ID from the app's settings page                                 |
+| `GITHUB_APP_INSTALLATION_ID` | the installation on the organisation (number in the installation's URL) |
+| `GITHUB_APP_PRIVATE_KEY`     | the private key (PEM); line breaks may be written as `\n`               |
+
+The app needs the repository permission `Contents: Read and write` and must be
+installed on the app repos (or on all repos of the organisation). The token
+leaves the control plane only through `POST /api/git/credentials {app}`,
+authenticated with the agent token like `/mcp`, and only to the credential
+helper of the plugin (`plugins/openapps/bin/git-credential-openapps`). The MCP
+tool `get_repo_access` returns clone URL, branch and the helper lines, never
+the token. Every issued token is remembered sealed (AES-256-GCM, key derived
+from `OPENAPPS_AUTH_MASTER_SECRET`, table `git_credentials`, migration 0026)
+and revoked at GitHub when `write` on the app is revoked or the agent is
+disabled. Logic in `src/domain/repo-access.ts`, tests in
+`tests/git-access.spec.ts`, `tests/github-write-access.spec.ts` and
+`tests/credential-helper.spec.ts`.
 
 ## Operation
 

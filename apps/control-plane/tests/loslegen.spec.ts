@@ -28,6 +28,11 @@ describe('Loslegen', () => {
     expect(text).toContain('<your token>');
     expect(text).toContain('/openapps:new-app');
     expect(text).toContain('/openapps:change-app');
+    // Vier Befehle, nicht drei (ADR 0026): new-app, change-app, status, sync.
+    expect(text).toContain('/openapps:status');
+    expect(text).toContain('/openapps:sync');
+    expect(text).toContain('four commands');
+    expect(text).not.toContain('three commands');
     expect(text).toContain('prompt get_started');
     expect(text).toMatch(/^# Get started/);
     expect(text).not.toMatch(/oa_[A-Za-z0-9_]{10,}/);

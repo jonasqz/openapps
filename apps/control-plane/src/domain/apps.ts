@@ -7,6 +7,7 @@ import { audited } from './audit';
 import { can, canSubjects, requirePermission } from './can';
 import { ConflictError, NotFoundError, PermissionDeniedError } from './errors';
 import { appsDomainFor, assertNewAppName, dbRoleFor, schemaNameFor } from './naming';
+import { requireCodeStorage } from './repo-access';
 import type { DomainContext } from './context';
 import type { Actor, App, AppManifest, ManifestSource, SubjectRef, Verb } from './types';
 import { ANY } from './types';
@@ -99,6 +100,10 @@ export async function createApp(ctx: DomainContext, input: CreateAppInput): Prom
     },
     async () => {
       await requirePermission(ctx, actor, 'write', { kind: 'app', id: ANY });
+      // Ohne Code-Ablage keine App (ADR 0026, 2): auch nicht mit eigener
+      // Quelle, denn gebaut wird sie aus der Ablage. Vor allem anderen, damit
+      // nichts halb entsteht.
+      requireCodeStorage(ctx);
 
       if (await ctx.apps.findByName(name)) {
         throw new ConflictError(`App "${name}" already exists`);

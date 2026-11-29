@@ -8,11 +8,22 @@
  * ueber dieselben Domaenenfunktionen wie `POST /api/inbox/summary`,
  * `start_agent_run` und `list_agent_runs`. Ohne Modell sind sie nicht
  * sichtbar, und nichts davon scheitert.
+ *
+ * Betreiber (`read` auf `app:*`) sehen oben die Einrichtung (ADR 0026, 3),
+ * dieselbe Liste wie `get_setup_status`, solange ein Punkt `missing` ist.
  */
 
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { chatConfigured, listAgentProfiles, listAgentRuns, listInbox } from '../../../domain';
+import {
+  can,
+  chatConfigured,
+  getSetupStatus,
+  listAgentProfiles,
+  listAgentRuns,
+  listInbox,
+  type SetupItem,
+} from '../../../domain';
 import { currentUser } from '../../../lib/actor';
 import { readEnv } from '../../../lib/env';
 import { lokalAppHref } from '../../../lib/lokal-links';
@@ -21,6 +32,7 @@ import { actorFromSession } from '../../../lib/session';
 import { PageHeader } from '../page-header';
 import { AgentPanel, type HomeRun, type StartableAgent } from './agent-panel';
 import { InboxTriage, type HomeData } from './inbox-triage';
+import { SetupPanel } from './setup-panel';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,6 +72,23 @@ export default async function HomePage() {
     }
   }
 
+  // Einrichtung: nur fuer Betreiber, und nur solange etwas fehlt. Wer die
+  // Freigabe nicht hat, sieht nichts davon, auch keinen Fehler.
+  const actor = actorFromSession(user);
+  let setupItems: readonly SetupItem[] | null = null;
+  let setupError: string | undefined;
+  let showSetup = false;
+  if (await can(ctx, actor, 'read', { kind: 'app', id: '*' })) {
+    try {
+      const status = await getSetupStatus(ctx, { actor });
+      setupItems = status.items;
+      showSetup = !status.complete;
+    } catch (error) {
+      setupError = error instanceof Error ? error.message : 'unknown error';
+      showSetup = true;
+    }
+  }
+
   return (
     <section>
       <PageHeader
@@ -67,6 +96,12 @@ export default async function HomePage() {
         title="Home"
         description="What happened for you in the apps you may open: assigned to you, changed, won. Each item links back to its app."
       />
+      {showSetup ? (
+        <SetupPanel
+          items={setupItems}
+          {...(setupError === undefined ? {} : { error: setupError })}
+        />
+      ) : null}
       {withModel ? (
         <AgentPanel
           agents={agents}

@@ -66,6 +66,8 @@ import {
   type AppToolInvoker,
   type DomainContext,
   audited,
+  getRepoAccess,
+  getSetupStatus,
   NotFoundError,
   ValidationError,
 } from '@openapps/control-plane/domain';
@@ -923,12 +925,46 @@ export const forgetTool = defineTool({
   },
 });
 
+/* -------------------------------------------------------------------------- */
+/* Einrichtung und Git-Zugang (ADR 0026)                                       */
+/* -------------------------------------------------------------------------- */
+
+export const getSetupStatusTool = defineTool({
+  name: 'get_setup_status',
+  title: 'Setup status',
+  description:
+    'Shows what the platform itself still needs: code storage, write access for agents, model provider, and the scanners gitleaks and semgrep. Returns {complete, items: [{id, title, state, detail}]} with state done, missing or optional; detail says in one sentence what is missing and where to set it. Never shows a secret value, only whether it is set. Needs read on app:*.',
+  schema: z.object({}),
+  async handler({ ctx, actor, correlationId }) {
+    return getSetupStatus(ctx, {
+      actor,
+      ...(correlationId === undefined ? {} : { correlationId }),
+    });
+  },
+});
+
+export const getRepoAccessTool = defineTool({
+  name: 'get_repo_access',
+  title: 'Get repo access',
+  description:
+    "How to clone and push the repo of an app: {app, cloneUrl, branch, writeAccess: {state, detail}, credentialHelper: {name, cloneCommand, configCommands, env}}. Needs write on the app. The answer never contains a token: git asks the plugin's credential helper git-credential-openapps on push, and the helper gets a short-lived token for this one repo from the platform. Pushing does not deploy; request_deploy and the review gate still decide.",
+  schema: z.object({ app: z.string() }),
+  async handler({ ctx, actor, correlationId }, input) {
+    return getRepoAccess(ctx, {
+      actor,
+      app: input.app,
+      ...(correlationId === undefined ? {} : { correlationId }),
+    });
+  },
+});
+
 /**
  * Die sechs Tools des Briefs, `list_grants` und `whoami` zum Nachsehen,
  * `search` ueber alle Apps, `search_tools` und `describe_tool` zum Finden
  * von Tools (ADR 0024, Nachtrag), der eigene Eingang (ADR 0022), die Verweise
  * zwischen Apps (ADR 0023), die Gruppenpflege, die Agent-Identitaeten, die
- * Plattform-Agents und das Team-Gedaechtnis (ADR 0024). Mehr gibt es nicht: jede weitere
+ * Plattform-Agents und das Team-Gedaechtnis (ADR 0024), Einrichtungs-Status
+ * und Git-Zugang (ADR 0026). Mehr gibt es nicht: jede weitere
  * Plattform-Aktion entsteht erst als Domaenenfunktion.
  */
 export const platformTools: readonly AnyToolDefinition[] = [
@@ -966,6 +1002,8 @@ export const platformTools: readonly AnyToolDefinition[] = [
   recallTool,
   listMemoriesTool,
   forgetTool,
+  getSetupStatusTool,
+  getRepoAccessTool,
 ];
 
 export interface ToolRunResult {

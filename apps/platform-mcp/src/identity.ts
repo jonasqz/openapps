@@ -4,8 +4,12 @@
  * gilt fuer ihn dasselbe Rechtemodell, ohne Sonderfall.
  */
 
-import { timingSafeEqual } from 'node:crypto';
-import { hashAgentSecret, type Actor, type DomainContext } from '@openapps/control-plane/domain';
+import {
+  authenticateAgent,
+  hashAgentSecret,
+  type Actor,
+  type DomainContext,
+} from '@openapps/control-plane/domain';
 
 export class UnauthenticatedError extends Error {
   constructor(message = 'unknown or disabled client') {
@@ -21,23 +25,16 @@ export class UnauthenticatedError extends Error {
  */
 export const hashClientSecret = hashAgentSecret;
 
+/**
+ * Die Pruefung selbst steht in der Domaene (`authenticateAgent`), weil auch
+ * `POST /api/git/credentials` sie braucht (ADR 0026): eine Pruefung, nicht zwei.
+ */
 export async function actorForClient(
   ctx: DomainContext,
   clientId: string,
   clientSecret: string,
 ): Promise<Actor> {
-  const identity = await ctx.agents.findByClientId(clientId);
-  const storedHash = await ctx.agents.secretHashOf(clientId);
-  if (identity === null || storedHash === null) {
-    throw new UnauthenticatedError();
-  }
-
-  const given = Buffer.from(hashClientSecret(clientSecret));
-  const expected = Buffer.from(storedHash);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
-    throw new UnauthenticatedError();
-  }
-
-  await ctx.agents.touch(clientId, ctx.clock.now());
-  return { kind: 'agent', id: identity.name };
+  const actor = await authenticateAgent(ctx, clientId, clientSecret);
+  if (actor === null) throw new UnauthenticatedError();
+  return actor;
 }

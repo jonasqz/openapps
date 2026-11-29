@@ -13,6 +13,7 @@ export {
 } from './groups';
 export { createEventRepository, createUserDirectory } from './events';
 export { createRefRepository } from './refs';
+export { createGitCredentialRepository } from './git-credentials';
 export {
   createAgentProfileRepository,
   createAgentRunRepository,

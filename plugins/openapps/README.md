@@ -1,7 +1,7 @@
 # Plugin `openapps`
 
 With this plugin, your own Claude Code builds and changes apps on the openapps
-platform. The plugin contains three things:
+platform. The plugin contains four things:
 
 - **the connection to the platform MCP.** The address comes from
   `OPENAPPS_MCP_URL` (the default is the local stack,
@@ -9,6 +9,8 @@ platform. The plugin contains three things:
 - **the skill `build-platform-app`** with the rules of the platform.
 - **four commands:** `/openapps:new-app`, `/openapps:change-app`,
   `/openapps:status` and `/openapps:sync`.
+- **the git credential helper** `bin/git-credential-openapps`, so your
+  assistant can push app repos without Git credentials of its own.
 
 ## Install
 
@@ -41,6 +43,40 @@ export OPENAPPS_MCP_URL="https://<control-plane>/mcp"
 ```
 
 Then start `claude` and check with `/openapps:status` what your access allows.
+
+## Push app repos
+
+On a server every app has its own Git repo. Your assistant does not need a
+Git token of its own: the platform issues one per push, for exactly one repo,
+valid for at most an hour, and only if your agent access has `write` on that
+app. Revoking the grant revokes the token.
+
+The helper `bin/git-credential-openapps` (Node, no dependencies) speaks git's
+credential protocol. It reads `OPENAPPS_MCP_URL` and `OPENAPPS_TOKEN`, asks
+`POST <platform>/api/git/credentials` for a token and hands it to git only. It
+never prints, logs or stores the token, and it refuses to send your agent
+token over plain `http` except to `localhost`.
+
+Put the helper on your `PATH` once, for example:
+
+```bash
+ln -s "<path to the plugin>/bin/git-credential-openapps" ~/.local/bin/
+```
+
+Then the MCP tool `get_repo_access` gives the clone URL and the lines for one
+app. They only change the config of that repo:
+
+```bash
+git -c credential.helper= -c 'credential.helper=openapps crm' clone <cloneUrl>
+cd crm
+git config --local credential.helper ''
+git config --local --add credential.helper 'openapps crm'
+```
+
+The empty `credential.helper` first keeps other helpers (such as the macOS
+keychain) from storing the short-lived token. If the platform has no GitHub
+App set up yet, `get_repo_access` says so in `writeAccess`; locally, apps are
+folders and need no push.
 
 ## Sync a session
 
